@@ -326,7 +326,7 @@ async function route(req, env, url) {
       const name = str(b.name, 30), pw = String(b.password || '');
       if (!/^[\w.\- ]{2,30}$/.test(name)) throw new HttpError('Name: 2–30 Zeichen (Buchstaben, Zahlen, . _ -).');
       if (pw.length < 8) throw new HttpError('Start-Passwort: mindestens 8 Zeichen.');
-      const role = ['admin', 'member'].includes(b.role) ? b.role : 'member';
+      const role = ROLES.includes(b.role) ? b.role : 'member';
       try {
         await env.DB.prepare('INSERT INTO users (name,display,pass_hash,role,title,color,created_at) VALUES (?,?,?,?,?,?,?)').bind(name, str(b.display, 30) || name, await hashPassword(pw), role, str(b.title, 40), V.color()(b.color), now()).run();
       } catch { throw new HttpError('Den Namen gibt es schon.', 409); }
@@ -337,12 +337,12 @@ async function route(req, env, url) {
       const id = +seg[1], b = await readBody(req);
       const t = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(id).first();
       if (!t) throw new HttpError('Nicht gefunden.', 404);
-      if (t.role === 'owner' && id !== owner.id) throw new HttpError('Der Owner kann nicht geändert werden.', 403);
+      if (t.role === 'owner' && id !== owner.id) throw new HttpError('Andere Owner können nicht geändert werden.', 403);
       const sets = [], vals = [];
       if ('title' in b) { sets.push('title=?'); vals.push(str(b.title, 40)); }
       if ('display' in b) { sets.push('display=?'); vals.push(str(b.display, 30) || t.name); }
       if ('color' in b) { sets.push('color=?'); vals.push(V.color()(b.color)); }
-      if ('role' in b && t.role !== 'owner') { sets.push('role=?'); vals.push(['admin', 'member'].includes(b.role) ? b.role : 'member'); }
+      if ('role' in b && t.role !== 'owner') { sets.push('role=?'); vals.push(ROLES.includes(b.role) ? b.role : 'member'); }
       if ('active' in b && t.role !== 'owner') { sets.push('active=?'); vals.push(b.active ? 1 : 0); }
       if (b.password) { if (String(b.password).length < 8) throw new HttpError('Passwort: mindestens 8 Zeichen.'); sets.push('pass_hash=?'); vals.push(await hashPassword(String(b.password))); }
       if (sets.length) await env.DB.prepare(`UPDATE users SET ${sets.join(',')} WHERE id=?`).bind(...vals, id).run();
