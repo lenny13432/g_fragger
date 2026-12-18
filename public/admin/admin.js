@@ -479,7 +479,7 @@ function collectWeb() {
 // ---- Team & Rechte
 function vTeam() {
   const rights = `<div class="card" style="margin-top:18px"><div class="hd"><h3>Wer darf was?</h3></div><div class="bd g3">
-    <div><span class="role owner">Owner</span><p class="muted" style="margin:8px 0 0">Alles – inklusive Teammitglieder anlegen, Rollen vergeben und Passwörter zurücksetzen.</p></div>
+    <div><span class="role owner">Owner</span><p class="muted" style="margin:8px 0 0">Alles – inklusive Teammitglieder anlegen, Rollen vergeben und Passwörter zurücksetzen. Es kann mehrere Owner geben.</p></div>
     <div><span class="role admin">Admin</span><p class="muted" style="margin:8px 0 0">Content planen und die Website bearbeiten (Streamplan, Links, Team-Seite, Ankündigung).</p></div>
     <div><span class="role member">Mitglied</span><p class="muted" style="margin:8px 0 0">Content planen: Redaktionsplan, Kalender, Kampagnen, Ideen, Kennzahlen und Vorlagen.</p></div></div></div>`;
   return ph('Team & Rechte', `${S.users.filter((u) => u.active).length} aktive Mitglieder`, isOwner() ? `<button class="btn p" data-act="user-form">${I.plus}Mitglied hinzufügen</button>` : '') +
@@ -492,7 +492,7 @@ function userForm(id) {
   modal({ title: id ? `${u.display} bearbeiten` : 'Mitglied hinzufügen', text: id ? '' : 'Das Mitglied loggt sich mit Benutzername und Start-Passwort ein und kann das Passwort danach selbst ändern.',
     body: `${id ? '' : `<label class="f">Benutzername <small>für den Login</small><input id="un" required maxlength="30" pattern="[A-Za-z0-9._ \\-]{2,30}" placeholder="z. B. Lenny"></label>`}
       <div class="g2"><label class="f">Anzeigename<input id="ud" maxlength="30" value="${esc(u.display)}" placeholder="wie im Panel angezeigt"></label><label class="f">Aufgabe<input id="ut" maxlength="40" value="${esc(u.title || '')}" placeholder="z. B. Cutter"></label></div>
-      <div class="g2"><label class="f">Rolle<select id="ur"><option value="member"${u.role === 'member' ? ' selected' : ''}>Mitglied</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></label><label class="f">Farbe<input id="uc" type="color" value="${esc(u.color)}"></label></div>
+      <div class="g2"><label class="f">Rolle<select id="ur"><option value="member"${u.role === 'member' ? ' selected' : ''}>Mitglied</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option><option value="owner"${u.role === 'owner' ? ' selected' : ''}>Owner (volle Rechte)</option></select></label><label class="f">Farbe<input id="uc" type="color" value="${esc(u.color)}"></label></div>
       <label class="f">${id ? 'Neues Passwort <small>leer lassen = unverändert</small>' : 'Start-Passwort <small>mindestens 8 Zeichen</small>'}<input id="up" type="text" ${id ? '' : 'required'} minlength="8" autocomplete="new-password"></label>`,
     ok: id ? 'Speichern' : 'Hinzufügen',
     onOk: async (m) => { const body = { display: $('#ud', m).value, title: $('#ut', m).value, role: $('#ur', m).value, color: $('#uc', m).value }; if ($('#up', m).value) body.password = $('#up', m).value; if (!id) body.name = $('#un', m).value;
