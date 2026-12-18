@@ -1,2 +1,73 @@
-# g_fragger
-g_fragger website
+# G_Fragger – Website + Team-Panel
+
+Website für den Twitch-Streamer **G_Fragger** mit eingebautem **Team-Panel**.
+Läuft als **Cloudflare Worker**, die Daten liegen in **Cloudflare D1** (genau wie bei RLS).
+
+## Aufbau
+| Ordner / Datei | Inhalt |
+|---|---|
+| `public/index.html` | Die Website (Startseite) |
+| `public/admin/` | Team-Panel (`/admin/`) |
+| `public/impressum.html`, `public/datenschutz.html` | Vorlagen – **bitte ausfüllen** |
+| `public/img/` | Logo (`logo.png`), Schriftzug (`wordmark.png`), Favicon, Banner, Bilder |
+| `src/worker.js` | Schnittstelle zur Datenbank (Login, Team, Beiträge, Website-Einstellungen) |
+| `wrangler.toml` | Einstellungen für Cloudflare (Name, Datenbank) |
+| `schema.sql` | Aufbau der Datenbank-Tabellen (optional – der Worker legt sie selbst an) |
+
+## Einrichtung in Cloudflare (einmalig)
+
+**1. Datenbank anlegen**
+Cloudflare → **Speicher & Datenbanken** → **D1** → **Erstellen** → Name `gfragger` → **Datenbank-ID** kopieren.
+In `wrangler.toml` bei `database_id` einfügen. Bei `name` den Namen deines Workers eintragen (Standard: `g-fragger`).
+
+**2. Worker mit GitHub verbinden**
+Alles in ein GitHub-Repository hochladen → Cloudflare → **Workers & Pages** → **Erstellen** → **Repository importieren** → dieses Repository wählen.
+- Build-Befehl: **leer**
+- Bereitstellungsbefehl: `npx wrangler deploy` (Standard)
+
+**3. Einrichtungsschlüssel**
+Im Worker → **Einstellungen** → **Variablen und Geheimnisse** → **Hinzufügen** → Typ **Geheimnis**
+- `SETUP_KEY` = ein selbst ausgedachtes Wort
+
+**4. Owner-Konto anlegen**
+`https://DEINE-SEITE/admin/` öffnen → Einrichtungsschlüssel, Benutzername und Passwort eingeben → fertig.
+Danach unter **Team & Rechte** weitere Mitglieder (z. B. Lenny) mit Start-Passwort anlegen.
+
+**5. Eigene Domain (optional)**
+Worker → **Einstellungen** → **Domains & Routen** → **Hinzufügen** → eigene Domain eintragen.
+
+## Team-Panel
+- **Dashboard**: Begrüßung, Zahlen der Woche, Countdown zum nächsten Stream, Wochenagenda, eigene Aufgaben, Pinnwand, Top-Ideen, Aktivität
+- **Redaktionsplan**: Kanban (Idee → In Arbeit → Freigabe → Geplant → Veröffentlicht) mit Drag & Drop, oder Listenansicht mit Sortierung; Filter nach Plattform, Person, Kampagne
+- **Beitrag-Editor**: Plattform, Format, Datum, Kampagne, Zuständig, Caption mit Zeichenzähler je Plattform, Vorlagen einfügen, 5-Punkte-Checkliste
+- **Content-Kalender**: Monatsansicht, Beiträge per Drag & Drop verschieben, Streamtage markiert
+- **Kampagnen** mit Fortschritt, **Ideen-Pool** mit Abstimmung, **Kennzahlen** mit Verlaufsdiagramm, **Hashtags & Vorlagen**
+- **Website** (Owner/Admin): Streamplan, Social-Links, Team-Seite, Über-mich-Text, Ankündigungsleiste – sofort online
+- **Team & Rechte** (Owner): Mitglieder anlegen, Rollen, deaktivieren, Passwort zurücksetzen
+- **Aktivität**: wer hat wann was geändert
+- Tastenkürzel: **Strg + K** Suche/Befehle · **N** neuer Beitrag · **Strg + Enter** speichern · **Esc** schließen
+
+### Rollen
+| Rolle | Darf |
+|---|---|
+| Owner | alles, inkl. Team verwalten |
+| Admin | Content + Website bearbeiten |
+| Mitglied | Content planen (Redaktionsplan, Kalender, Kampagnen, Ideen, Kennzahlen, Vorlagen) |
+
+## Sicherheit
+- Passwörter mit PBKDF2 (100.000 Runden) gespeichert, nie im Klartext
+- Login-Sitzung als HttpOnly-Cookie (7 Tage), Schutz gegen fremde Seiten (SameSite + eigener Header)
+- Nach 8 falschen Logins in 15 Minuten wird die IP kurz gesperrt
+- Der Twitch-Player wird erst nach Klick geladen (Datenschutz)
+
+## Lokal testen (optional)
+```
+npm i -g wrangler
+cp .dev.vars.example .dev.vars
+wrangler dev
+```
+Dann `http://localhost:8787` und `http://localhost:8787/admin/` öffnen.
+
+## Änderungen
+Datei auf GitHub bearbeiten oder neu hochladen → **Commit changes** → nach 1–2 Minuten ist alles online.
+Die Datenbank bleibt dabei unverändert.
