@@ -96,7 +96,7 @@ section{position:relative;padding-block:120px}
 <header class="nav" id="nav"><div class="wrap">
   <a class="logo" href="#top"><img src="/img/logo.png" alt=""><span>G_Fragger</span></a>
   <nav class="menu" id="menu" aria-label="Hauptmenü">
-    <a href="#about" data-s="about">Über mich</a><a href="#games" data-s="games">Games</a><a href="#live" data-s="live">Live</a><a href="#plan" data-s="plan">Streamplan</a><a href="#news" data-s="news" id="navnews" hidden>News</a><a href="#team" data-s="team">Team</a><a href="#kontakt" data-s="kontakt">Kontakt</a>
+    <a href="#about" data-s="about">Über mich</a><a href="#games" data-s="games">Games</a><a href="#live" data-s="live">Live</a><a href="#clips" data-s="clips" id="navclips" hidden>Clips</a><a href="#plan" data-s="plan">Streamplan</a><a href="#community" data-s="community" id="navcm" hidden>Community</a><a href="#news" data-s="news" id="navnews" hidden>News</a><a href="#team" data-s="team">Team</a><a href="#kontakt" data-s="kontakt">Kontakt</a>
   </nav>
   <a class="status" id="status" href="https://www.twitch.tv/g_fragger" target="_blank" rel="noopener"><i></i><span id="stxt">Offline</span></a>
   <a class="btn btn-p mag" href="https://www.twitch.tv/g_fragger" target="_blank" rel="noopener" style="padding:12px 18px">Folgen</a>
@@ -180,6 +180,43 @@ section{position:relative;padding-block:120px}
 .portrait .tag2{position:absolute;right:-10px;top:30px;background:var(--v);color:#fff;font:800 13px var(--body);letter-spacing:.14em;text-transform:uppercase;padding:8px 14px;border-radius:10px;transform:rotate(5deg);box-shadow:0 12px 30px #8b3dff66;animation:bob 4s ease-in-out infinite}
 @keyframes bob{50%{transform:rotate(5deg) translateY(-8px)}}
 </style>
+<!-- LIVE-BANNER (nur sichtbar, wenn live) -->
+<style>
+.lb{position:relative;margin:0 auto;padding:0 0 40px}
+.lbc{position:relative;display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:0;border-radius:26px;overflow:hidden;border:1px solid #ff3b5c66;background:linear-gradient(120deg,#2a0716,#14082b 60%);box-shadow:0 30px 80px #0009,0 0 60px #ff3b5c33;text-decoration:none;color:inherit;isolation:isolate}
+.lbc::before{content:"";position:absolute;inset:-2px;z-index:-1;background:conic-gradient(from var(--a),#ff3b5c,#8b3dff,#3fe3ff,#ff3b5c);animation:spin 5s linear infinite;opacity:.55;filter:blur(18px)}
+.lbc .pv{position:relative;aspect-ratio:16/9;background:#000 url(/img/banner.jpg) center/cover;overflow:hidden}
+.lbc .pv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .6s}
+.lbc:hover .pv img{transform:scale(1.05)}
+.lbc .pv::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 60%,#1a0820)}
+.lbc .pv .pl{position:absolute;inset:0;margin:auto;width:70px;height:70px;border-radius:50%;display:grid;place-items:center;background:#ff3b5ccc;z-index:2;box-shadow:0 0 0 0 #ff3b5c99;animation:lring 1.8s infinite}
+.lbc .pv .pl svg{width:30px;height:30px;margin-left:4px;color:#fff}
+@keyframes lring{0%{box-shadow:0 0 0 0 #ff3b5caa}100%{box-shadow:0 0 0 26px #ff3b5c00}}
+.lbc .tx{display:grid;align-content:center;gap:12px;padding:26px 32px}
+.lbc .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.lv{display:inline-flex;align-items:center;gap:8px;background:#ff3b5c;color:#fff;font:800 13px var(--body);letter-spacing:.18em;padding:6px 12px;border-radius:8px}
+.lv i{width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.chipx{display:inline-flex;align-items:center;gap:6px;background:#ffffff12;border:1px solid #ffffff1f;padding:6px 12px;border-radius:8px;font:700 13px var(--body);letter-spacing:.04em}
+.lbc h3{margin:0;font:900 clamp(20px,2.4vw,30px)/1.15 var(--heavy)}
+.lbc .go{justify-self:start}
+@media (max-width:820px){.lbc{grid-template-columns:1fr}.lbc .pv::after{background:linear-gradient(180deg,transparent 60%,#1a0820)}.lbc .tx{padding:20px}}
+.lpill{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom,0px));transform:translate(-50%,140%);z-index:44;display:flex;align-items:center;gap:12px;padding:8px 18px 8px 8px;border-radius:16px;background:#14082be8;border:1px solid #ff3b5c88;backdrop-filter:blur(12px);color:#fff;text-decoration:none;font:700 14px var(--body);box-shadow:0 14px 40px #000a,0 0 30px #ff3b5c44;transition:transform .45s cubic-bezier(.2,.9,.3,1.2)}
+.lpill.show{transform:translate(-50%,0)}
+.lpill img{width:72px;height:40px;object-fit:cover;border-radius:10px;background:#000}
+@media (max-width:980px){.lpill{display:none}}
+</style>
+<section class="lb" id="liveband" hidden><div class="wrap">
+  <a class="lbc rv" id="lbcard" href="#live">
+    <div class="pv"><img id="lbimg" alt="Vorschau vom laufenden Stream" loading="lazy"><span class="pl"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span></div>
+    <div class="tx">
+      <div class="top"><span class="lv"><i></i>LIVE</span><span class="chipx" id="lbv">👀 0 Zuschauer</span><span class="chipx" id="lbu">⏱ 0:00</span><span class="chipx" id="lbg"></span></div>
+      <h3 id="lbt">G_Fragger ist live!</h3>
+      <span class="btn btn-p go">Jetzt reinschauen →</span>
+    </div>
+  </a>
+</div></section>
+<a class="lpill" id="lpill" href="#live" hidden><img id="lpimg" alt=""><span class="lv" style="padding:4px 9px;font-size:11px"><i></i>LIVE</span><span id="lpv">0 Zuschauer</span></a>
 <section id="about"><div class="wrap about">
   <div>
     <span class="eyebrow rv">Über mich</span>
@@ -274,6 +311,115 @@ section{position:relative;padding-block:120px}
       <b>Stream laden</b><small>Mit dem Klick wird der Player von Twitch geladen. Dabei werden Daten an Twitch (Amazon) übertragen.</small>
     </div></div></div>
     <div class="chatf" id="chat"><div class="ph">Chat erscheint, sobald der Player geladen ist.</div></div>
+  </div>
+</div></section>
+
+<!-- CLIP-GALERIE -->
+<style>
+.cf{display:flex;flex-wrap:wrap;gap:8px}
+.cf button{font:700 13px var(--body);letter-spacing:.06em;text-transform:uppercase;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#ffffff08;color:var(--muted);cursor:pointer;transition:.2s}
+.cf button.on,.cf button:hover{color:#fff;border-color:var(--v2);background:#8b3dff26}
+.cg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.cg .cl:first-child{grid-column:span 2;grid-row:span 2}
+@media (max-width:1000px){.cg{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.cg{grid-template-columns:1fr}.cg .cl:first-child{grid-column:auto;grid-row:auto}}
+.cl{position:relative;display:block;border-radius:20px;overflow:hidden;background:var(--card);border:1px solid var(--line);cursor:pointer;text-align:left;padding:0;color:inherit;font:inherit;transition:transform .3s,border-color .3s,box-shadow .3s}
+.cl:hover{transform:translateY(-6px);border-color:#8b3dff99;box-shadow:0 24px 60px #0008,0 0 40px #8b3dff33}
+.cl .th{position:relative;aspect-ratio:16/9;background:#000 center/cover}
+.cl:first-child .th{aspect-ratio:auto;height:100%;min-height:260px}
+.cl .th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .5s}
+.cl:hover .th img{transform:scale(1.06)}
+.cl .th::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 40%,#07040ef0)}
+.cl .du,.cl .vw{position:absolute;top:12px;z-index:2;font:700 12px var(--mono);background:#000a;padding:4px 8px;border-radius:7px}
+.cl .du{right:12px}.cl .vw{left:12px}
+.cl .pi{position:absolute;inset:0;margin:auto;z-index:2;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:#8b3dffd9;opacity:0;transform:scale(.7);transition:.3s}
+.cl:hover .pi{opacity:1;transform:none}
+.cl .pi svg{width:24px;height:24px;margin-left:3px;color:#fff}
+.cl .in{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:14px 16px;display:grid;gap:4px}
+.cl b{font:800 16px/1.25 var(--heavy);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cl:first-child b{font-size:clamp(20px,2.2vw,28px)}
+.cl small{color:var(--muted);font-size:13px}
+.cl .gp{position:absolute;left:12px;top:44px;z-index:2;font:700 11px var(--body);letter-spacing:.08em;text-transform:uppercase;padding:4px 8px;border-radius:7px;background:#8b3dffcc}
+.cl .gp.fc{background:#16a374cc}
+.lbx{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:20px;background:#03010af0;backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity .25s}
+.lbx.open{opacity:1;pointer-events:auto}
+.lbx .bx{width:min(1100px,100%);display:grid;gap:14px}
+.lbx .fr{position:relative;aspect-ratio:16/9;border-radius:20px;overflow:hidden;background:#000 center/cover;border:1px solid var(--line)}
+.lbx .fr iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.lbx .fr .consent{background:#07040ecc}
+.lbx .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.lbx h3{margin:0;font:900 22px var(--heavy)}
+.lbx .x{position:absolute;top:18px;right:18px;width:48px;height:48px;border-radius:14px;border:1px solid #ffffff24;background:#ffffff10;color:#fff;font-size:20px;cursor:pointer}
+</style>
+<section id="clips" hidden><div class="wrap">
+  <div class="sh"><div><span class="eyebrow rv">Highlights</span><h2 class="rv" style="--d:.08s"><span class="brush">Die besten Momente</span>Clips</h2></div>
+    <div class="cf rv" id="cfil" style="--d:.16s"><button class="on" data-g="">Alle</button><button data-g="Rainbow Six Siege">Rainbow Six</button><button data-g="EA Sports FC 27">FC 27</button></div></div>
+  <div class="cg" id="cgrid"></div>
+  <p style="margin:26px 0 0;text-align:center"><a class="btn btn-o" href="https://www.twitch.tv/g_fragger/clips?filter=clips&range=all" target="_blank" rel="noopener">Alle Clips auf Twitch ↗</a></p>
+</div></section>
+<div class="lbx" id="lbx" role="dialog" aria-modal="true" aria-label="Clip ansehen"><button class="x" id="lbxx" aria-label="Schließen">✕</button><div class="bx">
+  <div class="fr" id="lbxfr"></div>
+  <div class="row"><div><h3 id="lbxt"></h3><small style="color:var(--muted)" id="lbxm"></small></div><a class="btn btn-o" id="lbxa" target="_blank" rel="noopener">Auf Twitch ansehen ↗</a></div>
+</div></div>
+
+<!-- COMMUNITY: Rangliste + Zuschauer-Profil -->
+<style>
+.cm{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:22px;align-items:start}
+@media (max-width:980px){.cm{grid-template-columns:1fr}}
+.pan{position:relative;background:linear-gradient(180deg,#170c31,#0e0720);border:1px solid var(--line);border-radius:26px;padding:26px;overflow:hidden}
+.pan h3{margin:0 0 4px;font:900 24px var(--heavy);text-transform:uppercase}
+.pan>p{margin:0 0 20px;color:var(--muted)}
+.pod{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:12px;align-items:end;margin-bottom:16px}
+.pd{display:grid;justify-items:center;gap:6px;text-align:center;padding:18px 8px 16px;border-radius:20px;background:#ffffff08;border:1px solid var(--line);cursor:pointer;transition:transform .25s}
+.pd:hover{transform:translateY(-4px)}
+.pd .md{font-size:30px;line-height:1}
+.pd b{font:800 15px var(--heavy);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pd span{font:700 13px var(--mono);color:var(--v2)}
+.pd.p1{padding-top:28px;border-color:#ffc94d88;background:linear-gradient(180deg,#3d2a0a,#ffffff08);box-shadow:0 0 40px #ffc94d22}
+.pd.p1 span{color:#ffc94d}.pd.p1 .md{font-size:40px}
+.pd.p2{border-color:#c8d3e366}.pd.p3{border-color:#d9895266}
+.lst{display:grid;gap:6px}
+.lr{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 14px;border-radius:14px;background:#ffffff06;border:1px solid transparent;cursor:pointer;transition:.2s;font:inherit;color:inherit;text-align:left}
+.lr:hover{border-color:var(--line);background:#ffffff0d}
+.lr i{font:800 14px var(--mono);color:var(--muted);font-style:normal}
+.lr b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.lr span{font:700 14px var(--mono);color:var(--v2)}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:18px}
+.how div{padding:12px;border-radius:14px;background:#ffffff08;border:1px solid var(--line);display:grid;gap:2px}
+.how b{font:800 18px var(--heavy);color:var(--v2)}.how small{color:var(--muted);font-size:13px}
+.pf{display:flex;gap:10px}
+.pf input{flex:1;height:54px;border-radius:14px;border:1px solid var(--line);background:#07040e;color:#fff;padding:0 16px;font:600 16px var(--body);outline:none}
+.pf input:focus{border-color:var(--v2);box-shadow:0 0 0 4px #8b3dff33}
+.pf .btn{padding:0 22px}
+.prof{margin-top:20px;display:grid;gap:16px;animation:pin .5s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes pin{from{opacity:0;transform:translateY(16px) scale(.97)}}
+.ph2{display:flex;gap:16px;align-items:center}
+.ph2 .av{flex:none;width:72px;height:72px;border-radius:22px;display:grid;place-items:center;font:900 32px var(--heavy);background:linear-gradient(135deg,var(--v3),var(--pk));box-shadow:0 0 30px #8b3dff66}
+.ph2 b{display:block;font:900 26px/1.1 var(--heavy);overflow:hidden;text-overflow:ellipsis}
+.lvl{display:inline-flex;align-items:center;gap:6px;margin-top:6px;font:800 12px var(--body);letter-spacing:.12em;text-transform:uppercase;padding:5px 10px;border-radius:8px;background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);border:1px solid color-mix(in srgb,var(--c) 50%,transparent)}
+.sts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.st2{padding:14px 16px;border-radius:16px;background:#ffffff08;border:1px solid var(--line);display:grid;gap:3px}
+.st2 small{font:700 11px var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.st2 b{font:900 24px var(--heavy)}
+.st2.big{grid-column:span 2;background:linear-gradient(120deg,#2a0f5c,#140b28);border-color:#8b3dff66}
+.st2.big b{font-size:40px;text-shadow:0 0 24px #8b3dffaa}
+.nxl{display:grid;gap:6px}
+.nxl .bar{height:10px;border-radius:99px;background:#ffffff10;overflow:hidden}
+.nxl .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--v),var(--pk));transition:width 1s}
+.nxl small{color:var(--muted);font-size:13px}
+.pmsg{margin-top:16px;padding:14px 16px;border-radius:14px;background:#ffffff08;border:1px solid var(--line);color:var(--muted)}
+</style>
+<section id="community" hidden><div class="wrap">
+  <div class="sh"><div><span class="eyebrow rv">Community</span><h2 class="rv" style="--d:.08s"><span class="brush">Wer ist am treuesten?</span><span id="cmcoin">Fragger-Coins</span></h2></div><p class="rv" style="--d:.16s">Schau zu, sei im Chat und sammle Coins. Je länger du dabei bist, desto höher steigst du.</p></div>
+  <div class="cm">
+    <div class="pan rv"><h3>🏆 Rangliste</h3><p id="lbtot">Die Top 10 der Community.</p>
+      <div class="pod" id="pod"></div><div class="lst" id="lst"></div>
+      <div class="how" id="how"></div>
+    </div>
+    <div class="pan rv" style="--d:.1s" id="profil"><h3>👤 Dein Profil</h3><p>Gib deinen Twitch-Namen ein und sieh deine Coins, deinen Rang und wie lange du schon dabei bist.</p>
+      <form class="pf" id="pff"><input id="pfn" placeholder="Twitch-Name" maxlength="25" autocomplete="off" spellcheck="false" aria-label="Twitch-Name"><button class="btn btn-p">Anzeigen</button></form>
+      <div id="pfout"></div>
+    </div>
   </div>
 </div></section>
 
@@ -460,7 +606,7 @@ footer .bot a{color:var(--muted)}
 </div></section>
 <footer><div class="wrap">
   <div><a href="#top"><img src="/img/wordmark.png" alt="G_Fragger" style="width:min(300px,80%)"></a><p style="color:var(--muted);max-width:36ch;margin:12px 0 0">Stream · Gaming · Community. Rainbow Six Siege und EA Sports FC 27 live auf Twitch.</p></div>
-  <div><h4>Seite</h4><ul><li><a href="#about">Über mich</a></li><li><a href="#games">Games</a></li><li><a href="#plan">Streamplan</a></li><li><a href="#team">Team</a></li><li><a href="#kontakt">Kontakt</a></li></ul></div>
+  <div><h4>Seite</h4><ul><li><a href="#about">Über mich</a></li><li><a href="#games">Games</a></li><li><a href="#clips">Clips</a></li><li><a href="#plan">Streamplan</a></li><li><a href="#community">Community</a></li><li><a href="#team">Team</a></li><li><a href="#kontakt">Kontakt</a></li></ul></div>
   <div><h4>Rechtliches</h4><ul><li><a href="/impressum.html">Impressum</a></li><li><a href="/datenschutz.html">Datenschutz</a></li><li><a href="/admin/">Team-Panel</a></li></ul></div>
   <div class="bot"><span>© <span id="yr">2026</span> G_Fragger</span><span>Kein offizielles Angebot von Twitch, Ubisoft oder EA.</span></div>
 </div></footer>
@@ -509,7 +655,7 @@ addEventListener("scroll",onScroll,{passive:true});onScroll();
 $("burger").addEventListener("click",()=>{const o=nav.classList.toggle("open");$("burger").setAttribute("aria-expanded",o)});
 $("menu").addEventListener("click",e=>{if(e.target.closest("a"))nav.classList.remove("open")});
 const so=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting)document.querySelectorAll(".menu a").forEach(a=>a.classList.toggle("on",a.dataset.s===en.target.id))}),{rootMargin:"-45% 0px -50% 0px"});
-["about","games","live","plan","news","team","kontakt"].forEach(id=>so.observe($(id)));
+["about","games","live","clips","plan","community","news","team","kontakt"].forEach(id=>so.observe($(id)));
 
 /* Reveal + Zähler */
 const ro=new IntersectionObserver(es=>es.forEach(en=>{if(!en.isIntersecting)return;en.target.classList.add("in");if(en.target.classList.contains("game"))en.target.classList.add("rvin");ro.unobserve(en.target)}),{threshold:.15});
@@ -590,10 +736,81 @@ $("ctf").addEventListener("submit",async e=>{e.preventDefault();const f=$("ctf")
   const body={name:$("cname").value.trim(),email:$("cmail").value.trim(),kind:$("ckind").value,message:$("cmsg").value.trim(),website:$("chp").value};
   if(body.name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)||body.message.length<10){m.className="msg err";m.textContent="Bitte Name, gültige E-Mail und eine Nachricht (mind. 10 Zeichen) angeben.";m.hidden=false;return}
   b.disabled=true;try{await postJSON("/api/public/contact",body);f.reset();m.className="msg ok";m.textContent="Danke! Deine Nachricht ist angekommen – wir melden uns.";m.hidden=false}catch(er){m.className="msg err";m.textContent=er.message;m.hidden=false}b.disabled=false});
-function renderAll(){renderWeek();renderTeam();renderSocials();renderAnn();renderNews();renderRanks();renderGw();if(DATA.about?.text)$("abouttxt").textContent=DATA.about.text;tick()}
+
+/* Live-Banner */
+const upt=s=>{if(!s)return"0:00";const m=Math.max(0,Math.floor((Date.now()-new Date(s))/6e4));return `${Math.floor(m/60)}:${pad(m%60)} h`};
+let lastPrev="";
+function renderLive(){const t=DATA.twitch,on=!!(t&&t.live);$("liveband").hidden=!on;$("lpill").hidden=!on;
+  if(!on){$("player").style.backgroundImage="";return}
+  const n=Number(t.viewers||0).toLocaleString("de-DE");
+  $("lbv").textContent=`👀 ${n} Zuschauer`;$("lbu").textContent="⏱ "+upt(t.started_at);$("lbg").textContent=t.game_name||t.game||"Live";$("lbg").hidden=!(t.game_name||t.game);
+  $("lbt").textContent=t.title||"G_Fragger ist live!";$("lpv").textContent=`${n} Zuschauer · ${t.game_name||"live"}`;
+  if(t.preview&&t.preview!==lastPrev){lastPrev=t.preview;$("lbimg").src=t.preview;$("lpimg").src=t.preview;$("player").style.backgroundImage=`url("${t.preview}")`}
+  watch()}
+const lpo=new IntersectionObserver(es=>{const vis=es.some(e=>e.isIntersecting);$("lpill").classList.toggle("show",!vis&&scrollY>innerHeight*.8)},{threshold:0});
+["liveband","live"].forEach(id=>lpo.observe($(id)));
+addEventListener("scroll",()=>{if(scrollY<innerHeight*.8)$("lpill").classList.remove("show")},{passive:true});
+setInterval(()=>{if(DATA.twitch?.live)$("lbu").textContent="⏱ "+upt(DATA.twitch.started_at)},30000);
+
+/* Clip-Galerie */
+let CLIPS=[],CG="";
+const dur=s=>`0:${pad(Math.min(59,s||0))}`;
+function renderClips(){const L=CLIPS.filter(c=>!CG||c.game===CG).slice(0,9);
+  $("cgrid").innerHTML=L.length?L.map((c,i)=>`<button class="cl rv" style="--d:${i*.05}s" data-clip="${esc(c.id)}"><div class="th"><img src="${esc(c.thumb)}" alt="" loading="lazy"><span class="vw">👁 ${Number(c.views).toLocaleString("de-DE")}</span><span class="du">${dur(c.duration)}</span>${c.game?`<span class="gp${/fc/i.test(c.game)?" fc":""}">${esc(/fc/i.test(c.game)?"FC 27":/rainbow/i.test(c.game)?"Rainbow Six":c.game)}</span>`:""}<span class="pi"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span></div><div class="in"><b>${esc(c.title)}</b><small>✂️ ${esc(c.creator)} · ${esc(new Date(c.created_at).toLocaleDateString("de-DE",{day:"2-digit",month:"short",year:"numeric"}))}</small></div></button>`).join(""):`<p style="grid-column:1/-1;color:var(--muted);text-align:center">Für dieses Spiel gibt es noch keine Clips.</p>`;watch()}
+$("cfil").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;CG=b.dataset.g;$("cfil").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));renderClips()});
+function openClip(id){const c=CLIPS.find(x=>x.id===id);if(!c)return;
+  $("lbxt").textContent=c.title;$("lbxm").textContent=`✂️ geclippt von ${c.creator} · 👁 ${Number(c.views).toLocaleString("de-DE")} Aufrufe${c.game?" · "+c.game:""}`;$("lbxa").href=c.url;
+  $("lbxfr").style.backgroundImage=`url("${c.thumb}")`;
+  $("lbxfr").innerHTML=`<div class="consent"><div><button class="play" id="lbxp" aria-label="Clip laden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button><b>Clip abspielen</b><small>Mit dem Klick wird der Clip von Twitch geladen. Dabei werden Daten an Twitch (Amazon) übertragen.</small></div></div>`;
+  $("lbxp").onclick=()=>{$("lbxfr").innerHTML=`<iframe src="https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.id)}&parent=${encodeURIComponent(location.hostname||"localhost")}&autoplay=true" allowfullscreen allow="autoplay; fullscreen" title="${esc(c.title)}"></iframe>`};
+  $("lbx").classList.add("open");document.body.style.overflow="hidden";$("lbxx").focus()}
+function closeClip(){$("lbx").classList.remove("open");$("lbxfr").innerHTML="";document.body.style.overflow=""}
+$("cgrid").addEventListener("click",e=>{const b=e.target.closest("[data-clip]");if(b)openClip(b.dataset.clip)});
+$("lbxx").addEventListener("click",closeClip);$("lbx").addEventListener("click",e=>{if(e.target.id==="lbx")closeClip()});
+addEventListener("keydown",e=>{if(e.key==="Escape"&&$("lbx").classList.contains("open"))closeClip()});
+const loadClips=()=>fetch("/api/public/clips").then(r=>r.ok?r.json():null).then(d=>{CLIPS=d?.clips||[];$("clips").hidden=!CLIPS.length;$("navclips").hidden=!CLIPS.length;if(CLIPS.length)renderClips()}).catch(()=>{});
+
+/* Community: Rangliste + Profil */
+let COIN="Fragger-Coins";
+const fmt=n=>Number(n||0).toLocaleString("de-DE");
+const hrs=m=>m>=60?`${Math.floor(m/60)} Std. ${m%60?m%60+" Min.":""}`.trim():`${m||0} Min.`;
+const LEVELS=[[0,"Neuling","#a898cb"],[120,"Zuschauer","#3fe3ff"],[600,"Stammgast","#3be8a0"],[1800,"Veteran","#b77bff"],[4800,"Legende","#ffc94d"]];
+const lvlOf=m=>{let l=LEVELS[0],nx=null;for(let k=0;k<LEVELS.length;k++){if(m>=LEVELS[k][0]){l=LEVELS[k];nx=LEVELS[k+1]||null}}return{l,nx}};
+function renderBoard(d){const T=d.top||[];COIN=d.coin_name||COIN;$("cmcoin").textContent=COIN;
+  $("lbtot").textContent=d.total?`${fmt(d.total)} Zuschauer sammeln mit – hier sind die Top 10.`:"Noch leer – die ersten Coins gibt es beim nächsten Stream!";
+  const P=[T[1],T[0],T[2]],md=["🥈","🥇","🥉"],cl=["p2","p1","p3"];
+  $("pod").innerHTML=T.length?P.map((v,i)=>v?`<div class="pd ${cl[i]}" data-v="${esc(v.login)}"><span class="md">${md[i]}</span><b>${esc(v.name)}</b><span>${fmt(v.coins)}</span></div>`:"<div></div>").join(""):"";
+  $("lst").innerHTML=T.slice(3).map(v=>`<button class="lr" data-v="${esc(v.login)}"><i>#${v.rank}</i><b>${esc(v.name)}</b><span>${fmt(v.coins)}</span></button>`).join("")}
+function renderHow(c){$("how").innerHTML=[[(c?.per_min??1)+" / Min.","zuschauen (im Chat eingeloggt)"],["+"+fmt(c?.bonus_follow??50),"für deinen Follow"],["+"+fmt(c?.bonus_raid??200),"für einen Raid"],["+"+fmt(c?.bonus_sub??500),"für ein Abo"]].map(([a,b])=>`<div><b>${a}</b><small>${b}</small></div>`).join("")}
+document.addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(!b||!b.closest("#community"))return;$("pfn").value=b.dataset.v;showProfile(b.dataset.v);$("profil").scrollIntoView({behavior:reduce?"auto":"smooth",block:"center"})});
+async function showProfile(name){const o=$("pfout");name=String(name||"").trim().replace(/^@/,"");
+  if(!/^[A-Za-z0-9_]{3,25}$/.test(name)){o.innerHTML=`<div class="pmsg">Bitte gib einen gültigen Twitch-Namen ein (3–25 Zeichen).</div>`;return}
+  o.innerHTML=`<div class="pmsg">Suche ${esc(name)} …</div>`;
+  try{const r=await fetch("/api/public/viewer?name="+encodeURIComponent(name)),d=await r.json();if(!r.ok)throw new Error(d.error||"Fehler");
+    if(!d.found){o.innerHTML=`<div class="pmsg">😢 <b>${esc(name)}</b> hat noch keine ${esc(COIN)}. Schau beim nächsten Stream vorbei – eingeloggt mit offenem Chat sammelst du automatisch!</div>`;return}
+    const v=d.viewer,{l,nx}=lvlOf(v.minutes),pc=nx?Math.min(100,Math.round((v.minutes-l[0])/(nx[0]-l[0])*100)):100;
+    const since=v.follow_at||v.first_seen,days=Math.max(0,Math.floor((Date.now()-new Date(since))/864e5));
+    o.innerHTML=`<div class="prof"><div class="ph2"><span class="av">${esc(v.name[0].toUpperCase())}</span><div style="min-width:0"><b>${esc(v.name)}</b><span class="lvl" style="--c:${l[2]}">★ ${l[1]}</span></div></div>
+      <div class="sts"><div class="st2 big"><small>${esc(COIN)}</small><b>${fmt(v.coins)}</b></div>
+      <div class="st2"><small>Rang</small><b>#${fmt(v.rank)} <span style="font-size:14px;color:var(--muted)">von ${fmt(v.total)}</span></b></div>
+      <div class="st2"><small>Zugeschaut</small><b>${hrs(v.minutes)}</b></div>
+      <div class="st2"><small>Streams dabei</small><b>${fmt(v.streams)}</b></div>
+      <div class="st2"><small>${v.follow_at?"Follower seit":"Dabei seit"}</small><b>${esc(new Date(since).toLocaleDateString("de-DE",{day:"2-digit",month:"short",year:"numeric"}))}</b><small style="letter-spacing:0;text-transform:none">${days?`seit ${fmt(days)} Tagen`:"seit heute"}</small></div></div>
+      <div class="nxl"><div class="bar"><i style="width:${pc}%"></i></div><small>${nx?`Noch ${hrs(nx[0]-v.minutes)} bis <b style="color:${nx[2]}">${nx[1]}</b>`:"Höchstes Level erreicht – absolute Legende! 👑"}</small></div>
+      <button class="btn btn-o" id="pfshare" type="button" style="justify-self:start">🔗 Profil-Link kopieren</button></div>`;
+    $("pfshare").onclick=async()=>{const u=location.origin+location.pathname+"#profil="+encodeURIComponent(v.login);try{await navigator.clipboard.writeText(u);$("pfshare").textContent="✓ Kopiert!"}catch(e){prompt("Link kopieren:",u)}};
+    try{history.replaceState(null,"","#profil="+encodeURIComponent(v.login))}catch(e){}
+  }catch(er){o.innerHTML=`<div class="pmsg">${esc(er.message)}</div>`}}
+$("pff").addEventListener("submit",e=>{e.preventDefault();showProfile($("pfn").value)});
+const loadBoard=()=>fetch("/api/public/leaderboard").then(r=>r.ok?r.json():null).then(d=>{if(!d)return;renderBoard(d)}).catch(()=>{});
+function initCommunity(f){const on=!!f?.viewers;$("community").hidden=!on;$("navcm").hidden=!on;if(!on)return;COIN=f.coin_name||COIN;renderHow(f.coin);loadBoard();
+  const h=decodeURIComponent((location.hash.match(/^#profil=([A-Za-z0-9_]{3,25})$/)||[])[1]||"");if(h&&!initCommunity.done){initCommunity.done=true;$("pfn").value=h;showProfile(h);setTimeout(()=>$("profil").scrollIntoView({block:"center"}),400)}}
+
+function renderAll(){renderLive();renderWeek();renderTeam();renderSocials();renderAnn();renderNews();renderRanks();renderGw();if(DATA.about?.text)$("abouttxt").textContent=DATA.about.text;tick()}
 renderAll();setInterval(tick,1000);
-let lastPub="";const loadPublic=()=>fetch("/api/public").then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const j=JSON.stringify(d);if(j===lastPub)return;lastPub=j;DATA={...DATA,...d,schedule:d.schedule||DATA.schedule,team:d.team?.length?d.team:DATA.team,socials:{...d.socials,twitch:d.socials?.twitch||"https://www.twitch.tv/g_fragger"}};renderAll()}).catch(()=>{});
-loadPublic();setInterval(()=>{if(document.visibilityState==="visible")loadPublic()},60000);
+let featDone="";
+let lastPub="";const loadPublic=()=>fetch("/api/public").then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const j=JSON.stringify(d);if(j===lastPub)return;lastPub=j;DATA={...DATA,...d,schedule:d.schedule||DATA.schedule,team:d.team?.length?d.team:DATA.team,socials:{...d.socials,twitch:d.socials?.twitch||"https://www.twitch.tv/g_fragger"}};renderAll();const fk=JSON.stringify(d.features||{});if(fk!==featDone){featDone=fk;if(d.features?.clips)loadClips();else{$("clips").hidden=true;$("navclips").hidden=true}initCommunity(d.features)}}).catch(()=>{});
+loadPublic();let pubN=0;setInterval(()=>{pubN++;if(document.visibilityState!=="visible")return;if(DATA.twitch?.live||pubN%3===0)loadPublic();if(pubN%30===0){loadClips();if(DATA.features?.viewers)loadBoard()}},20000);
 
 /* Funken */
 const cv=$("sparks"),cx=cv.getContext("2d");let W=0,H=0,P=[];

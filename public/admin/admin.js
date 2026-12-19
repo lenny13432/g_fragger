@@ -195,9 +195,9 @@ function showSetup(keySet) {
 // ------------------------------------------------------------------ Shell
 const NAV = [
   ['Übersicht', [['dash', 'Dashboard'], ['report', 'Wochenbericht']]],
-  ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
+  ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['gallery', 'Clip-Galerie'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
   ['Stream', [['onair', 'Stream-Manager'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
-  ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen']]],
+  ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen'], ['viewers', 'Zuschauer & Coins']]],
   ['Business & Tools', [['deals', 'Sponsoren & Deals'], ['kpi', 'Kennzahlen'], ['files', 'Dateien'], ['tpl', 'Hashtags & Vorlagen']]],
   ['Verwaltung', [['web', 'Website', 'admin'], ['integ', 'Integrationen', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
 ];
@@ -241,11 +241,11 @@ function render() {
   if (!S || !$('#content')) return;
   if (view === 'onair' && $('#oaplayer')) { mgrUpdate(); return; }
   renderNav();
-  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg }[view] || vDash;
+  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg, viewers: vViewers, gallery: vGallery }[view] || vDash;
   const keepFocus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   $('#content').innerHTML = fn();
-  if (keepFocus && $('#' + keepFocus) && /^(bq)$/.test(keepFocus)) { const f = $('#' + keepFocus); f.focus(); try { f.setSelectionRange(caret, caret); } catch {} }
+  if (keepFocus && $('#' + keepFocus) && /^(bq|vwq)$/.test(keepFocus)) { const f = $('#' + keepFocus); f.focus(); try { f.setSelectionRange(caret, caret); } catch {} }
   after[view]?.();
 }
 const after = {};
@@ -670,6 +670,8 @@ const gameOpts = (sel) => `<option value="">– Spiel –</option>${S.meta.GAMES
 const tile = (label, val, sub, c, ic = '') => `<div class="kpi" style="--c:${c}"><small>${ic}${label}</small><b>${val}</b><span>${sub}</span></div>`;
 Object.assign(I, {
   report: P('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>'),
+  gallery: P('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/>'),
+  viewers: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><circle cx="18" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 016 4.5"/>'),
   clips: P('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 7.9L20 20M8.1 16.1L20 4M14 12h0"/>'),
   streams: I.live,
   ranks: P('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0zM17 5h3v2a3 3 0 01-3 3M7 5H4v2a3 3 0 003 3"/>'),
@@ -1279,6 +1281,73 @@ Object.assign(A, {
 });
 
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S && TITLES[h] && h !== view) go(h); });
+
+// ---- Zuschauer & Coins
+let VW = null, vwAt = 0, VWQ = '';
+async function loadVW(force) { if (!force && VW && Date.now() - vwAt < 30000) return; try { VW = await api('/viewers' + (VWQ ? '?q=' + encodeURIComponent(VWQ) : '')); } catch (e) { VW = { error: e.message }; } vwAt = Date.now(); if (view === 'viewers') { const f = document.activeElement?.id, pos = document.activeElement?.selectionStart; $('#content').innerHTML = vViewers(); wireVW(); if (f === 'vwq') { const x = $('#vwq'); x.focus(); try { x.setSelectionRange(pos, pos); } catch {} } } }
+const lvlName = (m) => m >= 4800 ? ['Legende', '#ffc94d'] : m >= 1800 ? ['Veteran', '#b77bff'] : m >= 600 ? ['Stammgast', '#3be8a0'] : m >= 120 ? ['Zuschauer', '#3fe3ff'] : ['Neuling', '#a898cb'];
+const hm = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m || 0} min`;
+function vViewers() {
+  const ad = isAdmin();
+  if (!VW) return ph('Zuschauer & Coins', 'Rangliste und Profile für die Website.') + '<div class="card bd"><span class="spin"></span> Lade …</div>';
+  if (VW.error) return ph('Zuschauer & Coins', '') + `<div class="card bd">${esc(VW.error)}</div>`;
+  const c = VW.cfg, st = VW.stats, L = VW.viewers;
+  const warn = !VW.connected ? `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Twitch-Freigabe fehlt</b><span>Coins werden gesammelt, sobald G_Fragger unter Integrationen „Mit Twitch verbinden“ geklickt hat.</span></div></div>`
+    : !VW.scope_ok ? `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Ein Twitch-Recht fehlt noch</b><span>Zum Zählen der Zuschauer muss G_Fragger einmal neu verbinden.</span></div>${isOwner() ? '<a class="btn sm p" href="/api/twitch/connect">Neu verbinden</a>' : ''}</div>` : '';
+  return ph('Zuschauer & Coins', `Wer im Stream ist, sammelt automatisch ${esc(c.coin_name)} – sichtbar in Rangliste und Profil auf der Website.`, `<a class="btn" href="/#community" target="_blank" rel="noopener">${I.ext}Auf der Website ansehen</a>`) + warn +
+  `<div class="kp4" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px">
+    <div class="card" style="padding:16px 18px"><small class="muted">Zuschauer erfasst</small><div style="font:800 28px var(--disp)">${fmtN(st.n)}</div></div>
+    <div class="card" style="padding:16px 18px"><small class="muted">${esc(c.coin_name)} gesamt</small><div style="font:800 28px var(--disp)">${fmtN(st.c)}</div></div>
+    <div class="card" style="padding:16px 18px"><small class="muted">Zuschauzeit gesamt</small><div style="font:800 28px var(--disp)">${fmtN(Math.round(st.mi / 60))} h</div></div>
+    <div class="card" style="padding:16px 18px"><small class="muted">Auf der Website</small><label class="row" style="gap:10px;margin-top:8px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="vwshow" ${c.show ? 'checked' : ''} ${ad ? '' : 'disabled'}><span></span></span>${c.show ? 'sichtbar' : 'ausgeblendet'}</label></div></div>
+  <div class="g2" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start">
+    <div class="card"><div class="hd"><h3>Rangliste</h3><input id="vwq" placeholder="Zuschauer suchen …" value="${esc(VWQ)}" style="width:220px;height:36px"></div>
+      <div class="tbl" style="overflow-x:auto"><table class="tb" style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="text-align:left;color:var(--muted);font-size:12px"><th style="padding:10px 16px">#</th><th>Name</th><th>${esc(c.coin_name)}</th><th>Zeit</th><th>Streams</th><th>Zuletzt</th><th></th></tr></thead><tbody>
+      ${L.length ? L.map((v, k) => { const [ln, lc] = lvlName(v.minutes); return `<tr style="border-top:1px solid var(--line);${v.hidden ? 'opacity:.45' : ''}"><td style="padding:10px 16px;font-family:var(--mono);color:var(--muted)">${VWQ ? '' : k + 1}</td><td><b>${esc(v.name || v.login)}</b> <span class="pill" style="color:${lc};font-size:11px">${ln}</span>${v.hidden ? ' <span class="pill" style="font-size:11px">versteckt</span>' : ''}</td><td style="font-family:var(--mono);font-weight:700">${fmtN(v.coins)}</td><td style="white-space:nowrap">${hm(v.minutes)}</td><td>${fmtN(v.streams)}</td><td class="muted" style="white-space:nowrap">${ago(v.last_seen)}</td><td style="text-align:right;padding-right:12px;white-space:nowrap">${ad ? `<button class="btn sm ghost" data-act="vw-coins" data-l="${esc(v.login)}" data-n="${esc(v.name || v.login)}" title="Coins ändern">±</button><button class="btn sm ghost" data-act="vw-hide" data-l="${esc(v.login)}" data-v="${v.hidden ? 0 : 1}" title="${v.hidden ? 'Wieder anzeigen' : 'Auf der Website verstecken'}">${v.hidden ? '👁' : '🙈'}</button><button class="btn sm ghost icon" data-act="vw-del" data-l="${esc(v.login)}" title="Löschen">${I.trash}</button>` : ''}</td></tr>`; }).join('')
+        : `<tr><td colspan="7" style="padding:30px;text-align:center" class="muted">${VWQ ? 'Niemand gefunden.' : 'Noch keine Zuschauer erfasst. Beim nächsten Stream werden alle 5 Minuten alle eingeloggten Zuschauer im Chat gezählt.'}</td></tr>`}
+      </tbody></table></div></div>
+    <form class="card" id="vwcfg"><div class="hd"><h3>So gibt es Coins</h3></div><div class="bd" style="display:grid;gap:12px">
+      <label class="f">Name der Währung<input id="vc-name" maxlength="30" value="${esc(c.coin_name)}" ${ad ? '' : 'disabled'}></label>
+      <div class="g2"><label class="f">Pro Minute zuschauen<input id="vc-min" type="number" min="0" max="10" step="0.5" value="${c.per_min}" ${ad ? '' : 'disabled'}></label><label class="f">Für einen Follow<input id="vc-fol" type="number" min="0" value="${c.bonus_follow}" ${ad ? '' : 'disabled'}></label></div>
+      <div class="g2"><label class="f">Für einen Raid<input id="vc-raid" type="number" min="0" value="${c.bonus_raid}" ${ad ? '' : 'disabled'}></label><label class="f">Für ein Abo <small>ab Affiliate</small><input id="vc-sub" type="number" min="0" value="${c.bonus_sub}" ${ad ? '' : 'disabled'}></label></div>
+      <div class="g2"><label class="f">Pro verschenktem Abo<input id="vc-gift" type="number" min="0" value="${c.bonus_gift}" ${ad ? '' : 'disabled'}></label><label class="f">Pro Bit<input id="vc-bits" type="number" min="0" max="10" step="0.1" value="${c.bits_coins}" ${ad ? '' : 'disabled'}></label></div>
+      <label class="f">Nicht zählen <small>z. B. eigene Bots, Komma getrennt</small><input id="vc-bots" value="${esc((c.bots || []).join(', '))}" placeholder="meinbot, testaccount" ${ad ? '' : 'disabled'}></label>
+      <small class="muted">Gezählt wird alle 5 Minuten, während der Stream läuft: Wer eingeloggt im Chat ist, bekommt Zeit und Coins. Bekannte Bots (Nightbot, StreamElements …) und G_Fragger selbst zählen nicht.</small>
+      ${ad ? `<div class="row" style="justify-content:space-between"><button class="btn p">Speichern</button>${isOwner() ? '<button type="button" class="btn sm danger" data-act="vw-reset">Alle Coins auf 0</button>' : ''}</div>` : ''}
+    </div></form>
+  </div>`;
+}
+function wireVW() {
+  const q = $('#vwq'); if (q) { let t; q.oninput = () => { clearTimeout(t); t = setTimeout(() => { VWQ = q.value.trim(); loadVW(true); }, 300); }; }
+  const sh = $('#vwshow'); if (sh) sh.onchange = async () => { try { await api('/viewers-cfg', { method: 'PUT', body: { show: sh.checked } }); toast(sh.checked ? 'Rangliste auf der Website sichtbar' : 'Rangliste ausgeblendet'); loadVW(true); } catch (e) { sh.checked = !sh.checked; fail(e); } };
+  const f = $('#vwcfg'); if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('/viewers-cfg', { method: 'PUT', body: { coin_name: $('#vc-name').value, per_min: $('#vc-min').value, bonus_follow: $('#vc-fol').value, bonus_raid: $('#vc-raid').value, bonus_sub: $('#vc-sub').value, bonus_gift: $('#vc-gift').value, bits_coins: $('#vc-bits').value, bots: $('#vc-bots').value.split(',').map((x) => x.trim()).filter(Boolean) } }); toast('Gespeichert ✓'); loadVW(true); } catch (er) { fail(er); } };
+}
+after.viewers = () => { wireVW(); loadVW(); };
+A['vw-coins'] = (b) => modal({ title: `Coins für ${b.dataset.n}`, body: `<label class="f">Coins hinzufügen oder abziehen <small>z. B. 500 oder -200</small><input id="vwd" type="number" required autofocus></label><div class="row" style="gap:6px">${[100, 500, 1000, -100].map((x) => `<button type="button" class="btn sm ghost" onclick="document.getElementById('vwd').value=${x}">${x > 0 ? '+' : ''}${x}</button>`).join('')}</div>`, ok: 'Übernehmen',
+  onOk: async (m) => { await api('/viewers/' + encodeURIComponent(b.dataset.l), { method: 'PATCH', body: { coins_delta: +$('#vwd', m).value } }); toast('Coins geändert'); await loadVW(true); } });
+A['vw-hide'] = async (b) => { try { await api('/viewers/' + encodeURIComponent(b.dataset.l), { method: 'PATCH', body: { hidden: b.dataset.v === '1' } }); toast(b.dataset.v === '1' ? 'Auf der Website versteckt' : 'Wieder sichtbar'); loadVW(true); } catch (e) { fail(e); } };
+A['vw-del'] = async (b) => { if (!(await confirmDlg('Zuschauer löschen?', `${b.dataset.l} und alle Coins werden gelöscht. Beim nächsten Stream wird er neu erfasst.`, 'Löschen'))) return; try { await api('/viewers/' + encodeURIComponent(b.dataset.l), { method: 'DELETE' }); loadVW(true); } catch (e) { fail(e); } };
+A['vw-reset'] = async () => { if (!(await confirmDlg('Alle Coins zurücksetzen?', 'Alle Zuschauer fangen wieder bei 0 an. Die Zuschauzeit bleibt erhalten. Das lässt sich nicht rückgängig machen.', 'Zurücksetzen'))) return; try { await api('/viewers-reset', { method: 'POST' }); toast('Alle Coins auf 0'); loadVW(true); } catch (e) { fail(e); } };
+
+// ---- Clip-Galerie
+let GL = null, glAt = 0, GLF = 'all';
+async function loadGL(force) { if (!force && GL && Date.now() - glAt < 60000) return; try { GL = await api('/gallery' + (force === 'fresh' ? '?fresh=1' : '')); } catch (e) { GL = { error: e.message, clips: [] }; } glAt = Date.now(); if (view === 'gallery') { $('#content').innerHTML = vGallery(); wireGL(); } }
+function vGallery() {
+  const ad = isAdmin(), act = `<a class="btn" href="/#clips" target="_blank" rel="noopener">${I.ext}Auf der Website ansehen</a><button class="btn" data-act="gl-ref">Neu laden</button>`;
+  if (!GL) return ph('Clip-Galerie', 'Die beliebtesten Twitch-Clips erscheinen automatisch auf der Website.', act) + '<div class="card bd"><span class="spin"></span> Lade Clips von Twitch …</div>';
+  const L = (GL.clips || []).filter((c) => GLF === 'all' || (GLF === 'shown' ? !c.hidden : c.hidden)), shown = (GL.clips || []).filter((c) => !c.hidden).length;
+  return ph('Clip-Galerie', 'Die beliebtesten Twitch-Clips der letzten 6 Monate erscheinen automatisch auf der Website (max. 18). Unpassende Clips einfach ausblenden.', act) +
+  `<div class="card bd row" style="justify-content:space-between;margin-bottom:16px"><label class="row" style="gap:12px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="glshow" ${GL.show ? 'checked' : ''} ${ad ? '' : 'disabled'}><span></span></span>Galerie auf der Website zeigen</label><div class="seg">${[['all', 'Alle'], ['shown', `Sichtbar (${Math.min(18, shown)})`], ['hidden', 'Ausgeblendet']].map(([k, l]) => `<button class="${GLF === k ? 'on' : ''}" data-act="gl-f" data-v="${k}">${l}</button>`).join('')}</div></div>
+  ${GL.error ? `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Clips konnten nicht geladen werden</b><span>${esc(GL.error)}</span></div></div>` : ''}
+  ${L.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px">${L.map((c) => `<div class="card" style="overflow:hidden;${c.hidden ? 'opacity:.5' : ''}"><a href="${esc(c.url)}" target="_blank" rel="noopener" style="display:block;position:relative;aspect-ratio:16/9;background:#000 url('${esc(c.thumb)}') center/cover"><span class="pill" style="position:absolute;right:8px;top:8px;background:#000b">${c.duration}s</span><span class="pill" style="position:absolute;left:8px;top:8px;background:#000b">👁 ${fmtN(c.views)}</span></a><div class="bd" style="display:grid;gap:6px"><b style="font-size:14px;line-height:1.3">${esc(c.title)}</b><small class="muted">✂️ ${esc(c.creator)} · ${ago(c.created_at)}${c.game ? ' · ' + esc(c.game) : ''}</small>${ad ? `<button class="btn sm${c.hidden ? '' : ' ghost'}" data-act="gl-hide" data-id="${esc(c.id)}" data-v="${c.hidden ? 0 : 1}">${c.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden'}</button>` : ''}</div></div>`).join('')}</div>`
+    : `<div class="card bd muted" style="text-align:center;padding:40px">${GLF === 'hidden' ? 'Keine ausgeblendeten Clips.' : 'Noch keine Clips. Sobald jemand im Stream einen Clip erstellt, taucht er hier auf.'}</div>`}`;
+}
+function wireGL() { const s = $('#glshow'); if (s) s.onchange = async () => { try { await api('/gallery', { method: 'PUT', body: { show: s.checked } }); toast(s.checked ? 'Galerie sichtbar' : 'Galerie ausgeblendet'); GL.show = s.checked; } catch (e) { s.checked = !s.checked; fail(e); } }; }
+after.gallery = () => { wireGL(); loadGL(); };
+A['gl-ref'] = () => { GL = null; $('#content').innerHTML = vGallery(); loadGL('fresh'); };
+A['gl-f'] = (b) => { GLF = b.dataset.v; $('#content').innerHTML = vGallery(); wireGL(); };
+A['gl-hide'] = async (b) => { try { await api('/gallery', { method: 'PUT', body: { id: b.dataset.id, hide: b.dataset.v === '1' } }); const c = GL.clips.find((x) => x.id === b.dataset.id); if (c) c.hidden = b.dataset.v === '1'; $('#content').innerHTML = vGallery(); wireGL(); toast(b.dataset.v === '1' ? 'Clip ausgeblendet' : 'Clip wieder sichtbar'); } catch (e) { fail(e); } };
+
 
 boot();
 

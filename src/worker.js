@@ -95,6 +95,8 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS twitch_events (id INTEGER PRIMARY KEY AUTOINCREMENT, msg_id TEXT UNIQUE, type TEXT NOT NULL, user_name TEXT, data TEXT, created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS stream_samples (stream_id INTEGER NOT NULL, at TEXT NOT NULL, viewers INTEGER NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_samples ON stream_samples(stream_id)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS viewers (login TEXT PRIMARY KEY, user_id TEXT, name TEXT, coins INTEGER NOT NULL DEFAULT 0, minutes INTEGER NOT NULL DEFAULT 0, streams INTEGER NOT NULL DEFAULT 0, last_stream_id INTEGER, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, follow_at TEXT, follow_checked TEXT, hidden INTEGER NOT NULL DEFAULT 0)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_viewers_coins ON viewers(coins)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS public_hits (ip_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_entries_g ON entries(giveaway_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date)`),
@@ -330,6 +332,8 @@ async function helixBC(env, path, { method = 'GET', body } = {}) {
   if (!r.ok) {
     const msg = String(j.message || r.statusText || r.status);
     if (r.status === 401 || /missing scope|scope/i.test(msg)) throw new HttpError('Dafür fehlt eine Twitch-Freigabe – bitte unter Integrationen neu „Mit Twitch verbinden“.', 412);
+    if (/channel points not enabled/i.test(msg)) throw new HttpError('Kanalpunkte sind bei G_Fragger noch nicht aktiv – die gibt es bei Twitch erst ab Affiliate.', 403);
+    if (/partner or affiliate|affiliate or partner/i.test(msg)) throw new HttpError('Geht erst ab Twitch-Affiliate: Umfragen, Vorhersagen, Kanalpunkte und Werbung schaltet Twitch nur für Affiliates/Partner frei.', 403);
     if (/commercial/.test(path) && /cooldown/i.test(msg)) throw new HttpError(`Werbung ist noch in der Abklingzeit${j.retry_after ? ` – wieder möglich in ca. ${Math.ceil(j.retry_after / 60)} Min.` : ' – bitte in ein paar Minuten nochmal'}.`, 429);
     if (/not live|offline/i.test(msg)) throw new HttpError('Das geht nur, wenn der Stream live ist.', 400);
     throw new HttpError('Twitch: ' + msg, r.status === 429 ? 429 : 400);
@@ -402,9 +406,11 @@ async function autoTrack(env, ctx) {
         .bind(dur, tw.viewers, samples, sum, Math.round(sum / samples), mapGame(tw.game) || row.game, str(tw.title, 140) || row.title, tw.followers != null && row.followers_start != null ? Math.max(0, tw.followers - row.followers_start) : row.new_followers, row.id).run();
       await env.DB.prepare('INSERT INTO stream_samples (stream_id,at,viewers) VALUES (?,?,?)').bind(row.id, t, tw.viewers).run();
     }
+    try { const cur = await env.DB.prepare('SELECT id FROM streams WHERE twitch_stream_id=?').bind(tw.stream_id).first(); await trackViewers(env, tw, cur?.id); } catch (e) { console.log('viewers', e.message); }
   } else {
     for (const o of open) await finishStream(env, ctx, o, tw);
   }
+  try { await eventBonuses(env); } catch (e) { console.log('bonus', e.message); }
 }
 async function finishStream(env, ctx, o, tw) {
   const end = now(), dur = o.started_at ? Math.max(0, Math.round((Date.now() - new Date(o.started_at)) / 60000)) : o.duration_min;
@@ -477,6 +483,79 @@ async function publicLimit(env, req, kind, max, minutes) {
   await env.DB.batch([env.DB.prepare('INSERT INTO public_hits (ip_hash,kind,at) VALUES (?,?,?)').bind(ipH, kind, now()), env.DB.prepare('DELETE FROM public_hits WHERE at<?').bind(new Date(Date.now() - 864e5).toISOString())]);
 }
 
+// ---------------------------------------------------------------- Zuschauer, Fragger-Coins, Clip-Galerie
+const BOTS = ['nightbot', 'streamelements', 'streamlabs', 'moobot', 'fossabot', 'wizebot', 'soundalerts', 'sery_bot', 'commanderroot', 'lurxx', 'anotherttvviewer', 'streamstickers', 'kofistreambot', 'pokemoncommunitygame', 'blerp', 'own3d', 'tangiabot'];
+async function setRaw(env, key, val) {
+  await env.DB.prepare('INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at').bind(key, JSON.stringify(val), now()).run();
+}
+async function getRaw(env, key, def) {
+  const r = await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+  if (!r) return structuredClone(def); try { return { ...structuredClone(def), ...JSON.parse(r.value) }; } catch { return structuredClone(def); }
+}
+const VCFG = { show: true, coin_name: 'Fragger-Coins', per_min: 1, bonus_follow: 50, bonus_sub: 500, bonus_gift: 250, bonus_raid: 200, bits_coins: 1, bots: [] };
+const GCFG = { show: true, hidden: [] };
+async function trackViewers(env, tw, streamRowId) {
+  const i = await getInteg(env), cfg = await getRaw(env, 'viewers_cfg', VCFG);
+  if (!i.bc_refresh || !(i.bc_scopes || []).includes('moderator:read:chatters')) return { skipped: 'scope' };
+  const list = []; let cursor = '';
+  for (let k = 0; k < 10; k++) {
+    const j = await helixBC(env, `chat/chatters?broadcaster_id=${i.bc_id}&moderator_id=${i.bc_id}&first=1000${cursor ? '&after=' + cursor : ''}`);
+    list.push(...(j.data || [])); cursor = j.pagination?.cursor; if (!cursor) break;
+  }
+  const skip = new Set([...BOTS, ...(cfg.bots || []).map((b) => String(b).toLowerCase()), (i.bc_login || '').toLowerCase(), (tw.login || '').toLowerCase()]);
+  const t = now(), add = Math.max(0, Math.round(5 * (+cfg.per_min || 1))), sid = streamRowId || 0;
+  const rows = list.filter((c) => c.user_login && !skip.has(c.user_login.toLowerCase()) && !/bot$/i.test(c.user_login));
+  const stmts = rows.map((c) => env.DB.prepare(`INSERT INTO viewers (login,user_id,name,coins,minutes,streams,last_stream_id,first_seen,last_seen) VALUES (?,?,?,?,5,1,?,?,?)
+    ON CONFLICT(login) DO UPDATE SET user_id=excluded.user_id, name=excluded.name, coins=coins+?, minutes=minutes+5, streams=streams+(CASE WHEN COALESCE(last_stream_id,0)<>? THEN 1 ELSE 0 END), last_stream_id=?, last_seen=?`)
+    .bind(c.user_login.toLowerCase(), c.user_id, c.user_name || c.user_login, add, sid, t, t, add, sid, sid, t));
+  for (let k = 0; k < stmts.length; k += 80) await env.DB.batch(stmts.slice(k, k + 80));
+  return { counted: rows.length };
+}
+async function eventBonuses(env) {
+  const cfg = await getRaw(env, 'viewers_cfg', VCFG), st = await getRaw(env, 'viewers_state', { last_ev: 0 });
+  if (!st.last_ev) { const mx = await env.DB.prepare('SELECT MAX(id) m FROM twitch_events').first(); st.last_ev = mx?.m || 0; await setRaw(env, 'viewers_state', st); return; }
+  const ev = (await env.DB.prepare('SELECT * FROM twitch_events WHERE id>? ORDER BY id LIMIT 300').bind(st.last_ev).all()).results;
+  if (!ev.length) return;
+  const t = now(), stmts = [];
+  const give = (login, name, uid, n) => { if (!login || !n) return; stmts.push(env.DB.prepare(`INSERT INTO viewers (login,user_id,name,coins,minutes,streams,first_seen,last_seen) VALUES (?,?,?,?,0,0,?,?) ON CONFLICT(login) DO UPDATE SET coins=coins+?, last_seen=?`).bind(String(login).toLowerCase(), uid || null, name || login, n, t, t, n, t)); };
+  for (const e of ev) { let d = {}; try { d = JSON.parse(e.data || '{}'); } catch {}
+    if (e.type === 'channel.follow') give(d.user_login, d.user_name, d.user_id, +cfg.bonus_follow);
+    else if (e.type === 'channel.subscribe' && !d.is_gift) give(d.user_login, d.user_name, d.user_id, +cfg.bonus_sub);
+    else if (e.type === 'channel.subscription.message') give(d.user_login, d.user_name, d.user_id, +cfg.bonus_sub);
+    else if (e.type === 'channel.subscription.gift' && !d.is_anonymous) give(d.user_login, d.user_name, d.user_id, (+cfg.bonus_gift) * (d.total || 1));
+    else if (e.type === 'channel.cheer' && !d.is_anonymous) give(d.user_login, d.user_name, d.user_id, Math.round((d.bits || 0) * (+cfg.bits_coins || 0)));
+    else if (e.type === 'channel.raid') give(d.from_broadcaster_user_login, d.from_broadcaster_user_name, d.from_broadcaster_user_id, +cfg.bonus_raid);
+  }
+  for (let k = 0; k < stmts.length; k += 80) await env.DB.batch(stmts.slice(k, k + 80));
+  st.last_ev = ev[ev.length - 1].id; await setRaw(env, 'viewers_state', st);
+}
+let clipCache = null;
+async function topClips(env, force = false) {
+  if (!force && clipCache && Date.now() - clipCache.t < 600000) return clipCache.d;
+  const tw = await twitch(env); if (!tw || tw.error) return [];
+  const since = new Date(Date.now() - 180 * 864e5).toISOString();
+  const j = await helixApp(env, `clips?broadcaster_id=${tw.user_id}&first=40&started_at=${since}`);
+  const games = {};
+  const d = (j.data || []).map((c) => ({ id: c.id, title: c.title, views: c.view_count, duration: Math.round(c.duration || 0), creator: c.creator_name, created_at: c.created_at, game_id: c.game_id, thumb: c.thumbnail_url, url: c.url }));
+  const gids = [...new Set(d.map((c) => c.game_id).filter(Boolean))].slice(0, 20);
+  if (gids.length) { try { const g = await helixApp(env, 'games?' + gids.map((x) => 'id=' + x).join('&')); for (const x of g.data || []) games[x.id] = x.name; } catch {} }
+  for (const c of d) c.game = mapGame(games[c.game_id] || '') || games[c.game_id] || '';
+  d.sort((a, b) => b.views - a.views);
+  clipCache = { t: Date.now(), d };
+  return d;
+}
+const IMG_OK = (h) => h === 'static-cdn.jtvnw.net' || h.endsWith('.jtvnw.net') || h === 'clips-media-assets2.twitch.tv';
+const pimg = (u) => (u ? '/api/public/img?u=' + encodeURIComponent(u) : '');
+async function imgProxy(u, ttl) {
+  let x; try { x = new URL(u); } catch { throw new HttpError('Ungültiges Bild.', 400); }
+  if (x.protocol !== 'https:' || !IMG_OK(x.hostname)) throw new HttpError('Bildquelle nicht erlaubt.', 403);
+  const r = await fetch(x.toString(), { cf: { cacheTtl: ttl, cacheEverything: true } });
+  const ct = r.headers.get('Content-Type') || '';
+  if (!r.ok || !/^image\/(jpeg|png|webp|gif)$/.test(ct.split(';')[0])) throw new HttpError('Bild nicht gefunden.', 404);
+  return new Response(r.body, { headers: { 'Content-Type': ct, 'Cache-Control': `public, max-age=${ttl}`, 'X-Content-Type-Options': 'nosniff' } });
+}
+const vPub = (v, rank) => ({ name: v.name || v.login, login: v.login, coins: v.coins, minutes: v.minutes, streams: v.streams, first_seen: v.first_seen, rank });
+
 // ---------------------------------------------------------------- Routen
 async function route(req, env, url, ctx) {
   const p = url.pathname.replace(/\/+$/, ''), m = req.method;
@@ -531,9 +610,43 @@ async function route(req, env, url, ctx) {
     for (const g of GAMES) { const r = await env.DB.prepare('SELECT game,rank,points,date FROM ranks WHERE public=1 AND game=? ORDER BY date DESC, id DESC LIMIT 1').bind(g).first(); if (r) ranks.push(r); }
     const ga = await env.DB.prepare("SELECT id,title,prize,text,ends,winner FROM giveaways WHERE active=1 ORDER BY id DESC LIMIT 1").first();
     if (ga) ga.entries = (await env.DB.prepare('SELECT COUNT(*) n FROM entries WHERE giveaway_id=?').bind(ga.id).first()).n;
-    const tw = await twitch(env);
-    const twitchPub = tw && !tw.error ? { live: tw.live, title: tw.title, game: tw.game, viewers: tw.viewers, followers: tw.followers } : null;
-    return json({ schedule, socials, team, announcement: announcement.active ? announcement : null, about, news, ranks, giveaway: ga || null, twitch: twitchPub }, 200, { 'Cache-Control': 'public, max-age=30' });
+    const tw = await twitchLive(env), vcfg = await getRaw(env, 'viewers_cfg', VCFG), gcfg = await getRaw(env, 'gallery', GCFG);
+    const twitchPub = tw && !tw.error ? { live: tw.live, title: tw.title, game: tw.game, game_name: mapGame(tw.game) || tw.game, viewers: tw.viewers, followers: tw.followers, started_at: tw.started_at, login: tw.login, preview: tw.live ? '/api/public/preview.jpg?t=' + Math.floor(Date.now() / 60000) : '' } : null;
+    const features = { clips: !!gcfg.show && !!tw && !tw.error, viewers: !!vcfg.show, coin_name: vcfg.coin_name, coin: { per_min: vcfg.per_min, bonus_follow: vcfg.bonus_follow, bonus_raid: vcfg.bonus_raid, bonus_sub: vcfg.bonus_sub } };
+    return json({ features, schedule, socials, team, announcement: announcement.active ? announcement : null, about, news, ranks, giveaway: ga || null, twitch: twitchPub }, 200, { 'Cache-Control': 'public, max-age=30' });
+  }
+  if (p === '/api/public/preview.jpg' && m === 'GET') {
+    const tw = await twitch(env); if (!tw || tw.error) throw new HttpError('Kein Twitch.', 404);
+    return imgProxy(`https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(tw.login)}-1280x720.jpg`, 60);
+  }
+  if (p === '/api/public/img' && m === 'GET') return imgProxy(url.searchParams.get('u') || '', 3600);
+  if (p === '/api/public/clips' && m === 'GET') {
+    const g = await getRaw(env, 'gallery', GCFG); if (!g.show) return json({ clips: [] });
+    const hid = new Set(g.hidden || []);
+    const clips = (await topClips(env)).filter((c) => !hid.has(c.id)).slice(0, 18).map((c) => ({ ...c, thumb: pimg(c.thumb), game_id: undefined }));
+    return json({ clips }, 200, { 'Cache-Control': 'public, max-age=120' });
+  }
+  if (p === '/api/public/leaderboard' && m === 'GET') {
+    const cfg = await getRaw(env, 'viewers_cfg', VCFG); if (!cfg.show) return json({ top: [], total: 0 });
+    const top = (await env.DB.prepare('SELECT * FROM viewers WHERE hidden=0 ORDER BY coins DESC, minutes DESC LIMIT 10').all()).results.map((v, k) => vPub(v, k + 1));
+    const total = (await env.DB.prepare('SELECT COUNT(*) n FROM viewers WHERE hidden=0').first()).n;
+    return json({ top, total, coin_name: cfg.coin_name }, 200, { 'Cache-Control': 'public, max-age=60' });
+  }
+  if (p === '/api/public/viewer' && m === 'GET') {
+    const cfg = await getRaw(env, 'viewers_cfg', VCFG); if (!cfg.show) throw new HttpError('Profile sind gerade aus.', 404);
+    const name = str(url.searchParams.get('name'), 30).replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,25}$/.test(name)) throw new HttpError('Bitte gib einen gültigen Twitch-Namen ein.');
+    await publicLimit(env, req, 'viewer', 40, 10);
+    const v = await env.DB.prepare('SELECT * FROM viewers WHERE login=? AND hidden=0').bind(name).first();
+    if (!v) return json({ found: false });
+    const rank = (await env.DB.prepare('SELECT COUNT(*) n FROM viewers WHERE hidden=0 AND (coins>? OR (coins=? AND minutes>?))').bind(v.coins, v.coins, v.minutes).first()).n + 1;
+    const total = (await env.DB.prepare('SELECT COUNT(*) n FROM viewers WHERE hidden=0').first()).n;
+    let follow_at = v.follow_at;
+    if (v.user_id && (!v.follow_checked || Date.now() - new Date(v.follow_checked) > 864e5)) {
+      try { const i = await getInteg(env); if (i.bc_refresh) { const j = await helixBC(env, `channels/followers?broadcaster_id=${i.bc_id}&user_id=${v.user_id}`); follow_at = j.data?.[0]?.followed_at || null;
+        await env.DB.prepare('UPDATE viewers SET follow_at=?, follow_checked=? WHERE login=?').bind(follow_at, now(), v.login).run(); } } catch {}
+    }
+    return json({ found: true, viewer: { ...vPub(v, rank), follow_at, total }, coin_name: cfg.coin_name });
   }
   if (p === '/api/public/contact' && m === 'POST') {
     const b = await readBody(req);
@@ -823,6 +936,47 @@ async function route(req, env, url, ctx) {
     await saveInteg(env, i);
     await log(env, u.id, 'Twitch-Broadcaster getrennt');
     return json({ ok: true });
+  }
+  if (p === '/api/viewers' && m === 'GET') {
+    const q = str(url.searchParams.get('q'), 30).toLowerCase(), cfg = await getRaw(env, 'viewers_cfg', VCFG);
+    const rows = (await env.DB.prepare(`SELECT * FROM viewers ${q ? 'WHERE login LIKE ?' : ''} ORDER BY coins DESC, minutes DESC LIMIT 300`).bind(...(q ? ['%' + q.replace(/[%_]/g, '') + '%'] : [])).all()).results;
+    const st = await env.DB.prepare('SELECT COUNT(*) n, COALESCE(SUM(coins),0) c, COALESCE(SUM(minutes),0) mi FROM viewers').first();
+    const i = await getInteg(env);
+    return json({ viewers: rows, stats: st, cfg, scope_ok: (i.bc_scopes || []).includes('moderator:read:chatters'), connected: !!i.bc_refresh });
+  }
+  if (p === '/api/viewers-cfg' && m === 'PUT') {
+    await requireUser(req, env, 'admin');
+    const b = await readBody(req), c = await getRaw(env, 'viewers_cfg', VCFG), n = (x, d, mx = 100000) => { const v = Math.round(+x); return Number.isFinite(v) && v >= 0 ? Math.min(v, mx) : d; };
+    const next = { show: b.show != null ? !!b.show : c.show, coin_name: str(b.coin_name, 30) || c.coin_name, per_min: b.per_min != null ? Math.min(10, Math.max(0, +b.per_min || 0)) : c.per_min,
+      bonus_follow: n(b.bonus_follow, c.bonus_follow), bonus_sub: n(b.bonus_sub, c.bonus_sub), bonus_gift: n(b.bonus_gift, c.bonus_gift), bonus_raid: n(b.bonus_raid, c.bonus_raid), bits_coins: b.bits_coins != null ? Math.min(10, Math.max(0, +b.bits_coins || 0)) : c.bits_coins,
+      bots: Array.isArray(b.bots) ? b.bots.map((x) => str(x, 25).toLowerCase().replace(/[^a-z0-9_]/g, '')).filter(Boolean).slice(0, 100) : c.bots };
+    await setRaw(env, 'viewers_cfg', next); await log(env, u.id, 'Zuschauer-Einstellungen geändert', '');
+    return json({ ok: true, cfg: next });
+  }
+  if (seg[0] === 'viewers' && seg[1] && (m === 'PATCH' || m === 'DELETE')) {
+    await requireUser(req, env, 'admin');
+    const login = decodeURIComponent(seg[1]).toLowerCase();
+    if (m === 'DELETE') { await env.DB.prepare('DELETE FROM viewers WHERE login=?').bind(login).run(); await log(env, u.id, 'Zuschauer gelöscht', login); return json({ ok: true }); }
+    const b = await readBody(req);
+    if (b.coins_delta != null) { const d = Math.round(+b.coins_delta); if (!Number.isFinite(d) || Math.abs(d) > 1e6) throw new HttpError('Ungültige Coins.'); await env.DB.prepare('UPDATE viewers SET coins=MAX(0,coins+?) WHERE login=?').bind(d, login).run(); await log(env, u.id, `Coins ${d > 0 ? '+' : ''}${d}`, login); }
+    if (b.hidden != null) await env.DB.prepare('UPDATE viewers SET hidden=? WHERE login=?').bind(b.hidden ? 1 : 0, login).run();
+    return json({ ok: true, viewer: await env.DB.prepare('SELECT * FROM viewers WHERE login=?').bind(login).first() });
+  }
+  if (p === '/api/viewers-reset' && m === 'POST') {
+    await requireUser(req, env, 'owner');
+    await env.DB.prepare('UPDATE viewers SET coins=0').run(); await log(env, u.id, 'Alle Coins zurückgesetzt', ''); return json({ ok: true });
+  }
+  if (p === '/api/gallery' && m === 'GET') {
+    const g = await getRaw(env, 'gallery', GCFG), hid = new Set(g.hidden || []);
+    let clips = [], error = ''; try { clips = (await topClips(env, url.searchParams.has('fresh'))).map((c) => ({ ...c, thumb: pimg(c.thumb), hidden: hid.has(c.id) })); } catch (e) { error = e.message; }
+    return json({ show: g.show, clips, error });
+  }
+  if (p === '/api/gallery' && m === 'PUT') {
+    await requireUser(req, env, 'admin');
+    const b = await readBody(req), g = await getRaw(env, 'gallery', GCFG);
+    if (b.show != null) g.show = !!b.show;
+    if (b.id) { const id = str(b.id, 120), set = new Set(g.hidden || []); b.hide ? set.add(id) : set.delete(id); g.hidden = [...set].slice(-500); }
+    await setRaw(env, 'gallery', g); return json({ ok: true, show: g.show, hidden: g.hidden });
   }
   if (p === '/api/report' && m === 'GET') { const r = await buildReport(env); return json({ report: r, text: reportText(r) }); }
   if (p === '/api/report/send' && m === 'POST') {

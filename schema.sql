@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS file_chunks (file_id INTEGER NOT NULL, idx INTEGER NO
 CREATE TABLE IF NOT EXISTS twitch_events (id INTEGER PRIMARY KEY AUTOINCREMENT, msg_id TEXT UNIQUE, type TEXT NOT NULL, user_name TEXT, data TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS stream_samples (stream_id INTEGER NOT NULL, at TEXT NOT NULL, viewers INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_samples ON stream_samples(stream_id);
+CREATE TABLE IF NOT EXISTS viewers (login TEXT PRIMARY KEY, user_id TEXT, name TEXT, coins INTEGER NOT NULL DEFAULT 0, minutes INTEGER NOT NULL DEFAULT 0, streams INTEGER NOT NULL DEFAULT 0, last_stream_id INTEGER, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, follow_at TEXT, follow_checked TEXT, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_viewers_coins ON viewers(coins);
 CREATE TABLE IF NOT EXISTS public_hits (ip_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_entries_g ON entries(giveaway_id);
 CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date);
