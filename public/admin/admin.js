@@ -196,7 +196,7 @@ function showSetup(keySet) {
 const NAV = [
   ['Übersicht', [['dash', 'Dashboard'], ['report', 'Wochenbericht']]],
   ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
-  ['Stream', [['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
+  ['Stream', [['onair', 'On Air'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
   ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen']]],
   ['Business & Tools', [['deals', 'Sponsoren & Deals'], ['kpi', 'Kennzahlen'], ['files', 'Dateien'], ['tpl', 'Hashtags & Vorlagen']]],
   ['Verwaltung', [['web', 'Website', 'admin'], ['integ', 'Integrationen', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
@@ -224,7 +224,7 @@ function renderShell() {
 }
 function renderNav() {
   const cnt = { board: S.posts.filter((p) => p.status !== 'live').length, ideas: S.ideas.length, camps: S.campaigns.length, tpl: S.templates.length, clips: S.clips.filter((c) => c.status !== 'fertig').length, news: S.news.length, gw: S.giveaways.filter((g) => g.active).length, files: S.files.length, deals: S.deals.filter((d) => ['anfrage', 'verhandlung', 'aktiv'].includes(d.status)).length };
-  const hot = { req: S.requests.filter((r) => r.status === 'neu').length };
+  const hot = { req: S.requests.filter((r) => r.status === 'neu').length, onair: TW?.live ? 'LIVE' : 0 };
   const mine = S.posts.filter((p) => p.assignee_id === me().id && p.status !== 'live').length;
   $('#nav').innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter(allowed).map(([k, l]) => `<button class="nv${view === k ? ' on' : ''}" data-nav="${k}">${I[k]}${l}${k === 'dash' && mine ? `<span class="ct hot" title="Dir zugewiesen">${mine}</span>` : hot[k] ? `<span class="ct hot">${hot[k]}</span>` : cnt[k] != null ? `<span class="ct">${cnt[k]}</span>` : ''}</button>`).join('')).join('');
   const u = me();
@@ -237,8 +237,9 @@ async function logout() { try { await api('/logout', { method: 'POST' }); } catc
 // ------------------------------------------------------------------ Render
 function render() {
   if (!S || !$('#content')) return;
+  if (view === 'onair' && $('#oaplayer')) { renderNav(); $('#oainfo').innerHTML = onairInfo(); return; }
   renderNav();
-  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg }[view] || vDash;
+  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg }[view] || vDash;
   const keepFocus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   $('#content').innerHTML = fn();
@@ -286,7 +287,7 @@ function vDash() {
   ${(() => { const nr = S.requests.filter((r) => r.status === 'neu').length, co = S.clips.filter((c) => c.status === 'offen').length, ga = S.giveaways.find((g) => g.active);
     const chips = [nr ? `<button class="btn sm" data-nav="req">${I.req}${nr} neue Anfrage${nr > 1 ? 'n' : ''}</button>` : '', co ? `<button class="btn sm" data-nav="clips">${I.clips}${co} Clip${co > 1 ? 's' : ''} in der Queue</button>` : '', ga ? `<button class="btn sm" data-nav="gw">${I.gw}Giveaway läuft · ${S.entries.filter((e) => e.giveaway_id === ga.id).length} Teilnehmer</button>` : ''].filter(Boolean);
     return chips.length ? `<div class="row" style="margin-bottom:20px">${chips.join('')}</div>` : ''; })()}
-  <div id="dtw" style="margin-bottom:20px">${twCard(TW)}</div>
+  <div id="dtw" style="margin-bottom:20px">${TW?.live ? liveBanner() : twCard(TW)}</div>
   <div class="dgrid"><div class="dcol">
     <div class="card"><div class="bd next"><div class="ic">${I.live}</div><div><small>${ns ? (ns.live ? 'Laut Streamplan gerade live' : `Nächster Stream · ${DAYL[ns.i]}, ${ns.e.time} Uhr`) : 'Kein Stream geplant'}</small><b id="dcd">${ns ? (ns.live ? 'LIVE' : '–') : '–'}</b><small>${esc(ns?.e.game || '')}</small></div>${isAdmin() ? `<button class="btn sm" data-nav="web">Streamplan</button>` : ''}</div></div>
     <div class="card"><div class="hd"><h3>Diese Woche</h3><small>${fmtD(wS)} – ${fmtD(wE)}</small></div><div class="agenda">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = addDays(mon, i), key = iso(d), ps = S.posts.filter((p) => p.date === key).sort((a, b) => (a.time || '').localeCompare(b.time || '')), s = streamOn(d);
@@ -309,7 +310,7 @@ after.dash = () => {
   t(); cdTimer = setInterval(t, 1000);
   $('#noteform').onsubmit = async (e) => { e.preventDefault(); const v = $('#notetxt').value.trim(); if (!v) return; try { await api('/notes', { method: 'POST', body: { text: v } }); await load(); } catch (er) { fail(er); } };
   $('#notetxt').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#noteform').requestSubmit(); };
-  if (S.integrations?.twitch && (!TW || Date.now() - twAt > 60000)) getTW().then(() => { if (view === 'dash' && $('#dtw')) $('#dtw').innerHTML = twCard(TW); });
+  if (S.integrations?.twitch && (!TW || Date.now() - twAt > 60000)) getTW().then(() => { if (view === 'dash' && $('#dtw')) { $('#dtw').innerHTML = TW?.live ? liveBanner() : twCard(TW); renderNav(); } });
 };
 
 // ---- Redaktionsplan
@@ -676,6 +677,7 @@ Object.assign(I, {
   deals: P('<path d="M3 12l4-4 4 3 3-3 7 6M3 12l6 6 3-2 3 3 6-5"/>'),
   files: P('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
   integ: P('<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 01-10 0zM12 16v5"/>'),
+  onair: P('<circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M4.9 4.9a10 10 0 000 14.2M19.1 4.9a10 10 0 010 14.2"/>'),
   shield: P('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'),
   dl: P('<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>'),
   play: P('<path d="M8 5v14l11-7z" fill="currentColor"/>')
@@ -699,6 +701,44 @@ function twCard(t, full = false) {
     return `<div class="vod"><a href="${esc(v.url)}" target="_blank" rel="noopener" class="th" style="background-image:url('${esc(v.thumb)}')"><span>${esc(v.duration)}</span></a><div style="min-width:0"><b>${esc(v.title)}</b><small class="muted">${fmtD(dt, { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${fmtN(v.views)} Aufrufe</small></div>${have ? '<span class="pill" style="color:var(--gr)">im Log</span>' : `<button class="btn sm" data-act="vod-import" data-date="${dt}" data-title="${esc(v.title)}" data-min="${durMin(v.duration)}" data-url="${esc(v.url)}">${I.plus}Ins Log</button>`}</div>`; }).join('');
   return `<div class="card"><div class="bd">${head}</div>${vods ? `<div class="hd" style="border-top:1px solid var(--line)"><h3>Letzte VODs</h3><button class="btn sm ghost" data-act="tw-refresh">Aktualisieren</button></div><div class="vods">${vods}</div>` : ''}</div>`;
 }
+
+// ---- On Air (Live-Player + Chat)
+const host = () => encodeURIComponent(location.hostname || 'localhost');
+const chan = () => (TW?.login || S.integrations?.twitch_login || 'g_fragger').toLowerCase();
+function uptime() { if (!TW?.live || !TW.started_at) return ''; const s = Math.max(0, Math.floor((Date.now() - new Date(TW.started_at)) / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; }
+function liveBanner() {
+  return `<div class="card bd row live-b" style="justify-content:space-between"><div class="row" style="gap:14px">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:48px;height:48px;border-radius:50%;box-shadow:0 0 0 2px #ff3b5c">` : ''}<div><div class="row" style="gap:8px"><span class="pill" style="color:#ff5d6c;border-color:#ff5d6c55;background:#ff5d6c14"><i></i>LIVE</span><b>${esc(TW.login)} ist gerade live</b></div><div class="muted" style="font-size:13px">${esc(TW.game)} · ${fmtN(TW.viewers)} Zuschauer · „${esc(TW.title)}“</div></div></div><button class="btn p" data-nav="onair">${I.play}Zum Stream</button></div>`;
+}
+function onairInfo() {
+  if (!S.integrations?.twitch) return twCard(null);
+  if (!TW) return '<div class="card bd row"><span class="spin"></span><span class="muted">Lade Twitch …</span></div>';
+  if (TW.error) return twCard(TW);
+  const st = (l, v, c = '') => `<div class="oas"><small>${l}</small><b style="${c}">${v}</b></div>`;
+  return `<div class="card oainfo"><div class="row" style="gap:14px;min-width:0;flex:1">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:52px;height:52px;border-radius:50%;box-shadow:0 0 0 3px ${TW.live ? '#ff3b5c' : 'var(--line2)'}">` : ''}<div style="min-width:0"><div class="row" style="gap:8px">${TW.live ? '<span class="pill onair"><i></i>ON AIR</span>' : '<span class="pill"><i></i>Offline</span>'}<b style="font-size:16px">twitch.tv/${esc(TW.login)}</b></div><div class="muted" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${TW.live ? `„${esc(TW.title)}“` : 'Gerade nicht live – der Player zeigt die Offline-Seite.'}</div></div></div>
+    <div class="oastats">${TW.live ? st('Spiel', esc(TW.game || '–')) + st('Zuschauer', fmtN(TW.viewers), 'color:#ff7a8a') + st('Live seit', `<span id="oaup">${uptime()}</span>`) : ''}${TW.followers != null ? st('Follower', fmtN(TW.followers)) : ''}</div>
+    <div class="row" style="gap:8px">${TW.live ? `<button class="btn p" data-act="oa-mark" title="Aktuelle Stelle als Clip in die Queue legen">${I.clips}Moment markieren</button>` : ''}<a class="btn" href="https://www.twitch.tv/${esc(TW.login)}" target="_blank" rel="noopener">${I.ext}Twitch</a></div></div>`;
+}
+function vOnair() {
+  const c = chan();
+  return ph('On Air', 'Stream und Chat live im Panel. Mit „Moment markieren“ landet die aktuelle Stelle direkt in der Clip-Queue.', `<div class="seg"><button class="${V.oachat === false ? '' : 'on'}" data-act="oa-chat" data-v="1">Mit Chat</button><button class="${V.oachat === false ? 'on' : ''}" data-act="oa-chat" data-v="0">Nur Stream</button></div>`) +
+    `<div id="oainfo" style="margin-bottom:16px">${onairInfo()}</div>
+    <div class="oa${V.oachat === false ? ' nochat' : ''}" id="oaplayer"><div class="oaplay"><iframe src="https://player.twitch.tv/?channel=${encodeURIComponent(c)}&parent=${host()}&muted=true&autoplay=true" allowfullscreen allow="autoplay; fullscreen; picture-in-picture" title="Twitch-Stream ${esc(c)}"></iframe></div>
+    ${V.oachat === false ? '' : `<div class="oachat"><iframe src="https://www.twitch.tv/embed/${encodeURIComponent(c)}/chat?parent=${host()}&darkpopout" title="Twitch-Chat ${esc(c)}"></iframe></div>`}</div>
+    <p class="muted" style="font-size:13px;margin-top:10px">Tipp: Der Stream startet stumm – unten im Player den Ton einschalten. Zum Mitschreiben im Chat im selben Browser bei Twitch eingeloggt sein.</p>`;
+}
+let oaTimer = null;
+after.onair = () => {
+  clearInterval(oaTimer);
+  const tick = async (i) => { if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); return; } if (i % 30 === 0) { await getTW(i > 0); if ($('#oainfo')) $('#oainfo').innerHTML = onairInfo(); renderNav(); } else if ($('#oaup')) $('#oaup').textContent = uptime(); };
+  let n = 0; tick(n++); oaTimer = setInterval(() => tick(n++), 1000);
+};
+A['oa-chat'] = (b) => { V.oachat = b.dataset.v === '1'; $('#oaplayer')?.remove(); render(); };
+A['oa-mark'] = () => {
+  const ts = uptime();
+  modal({ title: 'Moment markieren', text: `Stelle im Stream: <b>${esc(ts)}</b> – kommt in die Clip-Queue.`, ok: 'In die Queue',
+    body: `<label class="f">Was ist passiert?<input id="omt" required maxlength="140" placeholder="z. B. 1v3 Clutch mit dem letzten Schuss"></label><label class="f">Notiz <small>optional</small><input id="omn" maxlength="800"></label>`,
+    onOk: async (m) => { await api('/clips', { method: 'POST', body: { title: $('#omt', m).value, timestamp: ts, game: S.meta.GAMES.find((g) => g === TW?.game) || TW?.game || '', note: [$('#omn', m).value, `Live-Stream vom ${new Date().toLocaleDateString('de-DE')} – „${TW?.title || ''}“ (VOD-Link später ergänzen)`].filter(Boolean).join('\n') } }); toast('Moment in der Clip-Queue 🎯'); await load(true); } });
+};
 
 // ---- Clip-Queue
 function vClips() {
