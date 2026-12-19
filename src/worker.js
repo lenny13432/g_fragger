@@ -1268,7 +1268,7 @@ export class ObsRelay {
     // vom OBS-Dock
     if (m.t === 'res') { const c = this.socks('ctl').find((w) => this.att(w).cid === m.cid); if (c) this.send(c, m); return; }
     if (m.t === 'state') { ws.serializeAttachment({ ...a, state: m }); for (const c of this.socks('ctl')) this.send(c, { t: 'bridge', ...this.bridgeInfo() }); return; }
-    if (m.t === 'ev' || m.t === 'meters') { const s = raw; for (const c of this.socks('ctl')) { try { c.send(s); } catch {} } }
+    if (m.t === 'ev' || m.t === 'meters' || m.t === 'frame' || m.t === 'stats') { const s = raw; for (const c of this.socks('ctl')) { try { c.send(s); } catch {} } }
   }
   webSocketClose(ws) { const a = this.att(ws); if (a.role === 'bridge') this.tellCtls(ws); else this.tellBridge(ws); try { ws.close(1000); } catch {} }
   webSocketError(ws) { this.webSocketClose(ws); }

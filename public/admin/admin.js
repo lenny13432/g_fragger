@@ -1351,161 +1351,216 @@ A['gl-f'] = (b) => { GLF = b.dataset.v; $('#content').innerHTML = vGallery(); wi
 A['gl-hide'] = async (b) => { try { await api('/gallery', { method: 'PUT', body: { id: b.dataset.id, hide: b.dataset.v === '1' } }); const c = GL.clips.find((x) => x.id === b.dataset.id); if (c) c.hidden = b.dataset.v === '1'; $('#content').innerHTML = vGallery(); wireGL(); toast(b.dataset.v === '1' ? 'Clip ausgeblendet' : 'Clip wieder sichtbar'); } catch (e) { fail(e); } };
 
 
-// ---- OBS-Steuerung (über das OBS-Dock bei G_Fragger)
-const OB = { ws: null, ok: false, bridge: { online: false }, pend: new Map(), id: 0, try: 0, scenes: [], program: '', preview: '', studio: false, items: [], inputs: [], stream: {}, rec: {}, replay: null, stats: {}, trs: [], tr: '', trDur: 300, shot: '', shotBusy: false, shotOn: true, drag: null, meters: {}, loaded: false };
+// ---- OBS-Steuerung (über die OBS-Brücke bei G_Fragger)
+const OB = { ws: null, ok: false, bridge: { online: false }, pend: new Map(), id: 0, try: 0, S: null, loaded: false, tab: (() => { try { return localStorage.getItem('gf-obs-tab') || 'items'; } catch { return 'items'; } })(),
+  shotOn: true, pgm: '', pvw: '', meters: {}, drag: null, lastBytes: null, kbps: 0, hk: '', keys: (() => { try { return localStorage.getItem('gf-obs-keys') === '1'; } catch { return false; } })(), prevPing: 0 };
 const obsUrl = () => `${location.origin}/admin/obs`;
+const MON = [['OBS_MONITORING_TYPE_NONE', 'Monitor aus'], ['OBS_MONITORING_TYPE_MONITOR_ONLY', 'Nur Monitor'], ['OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT', 'Monitor + Ausgabe']];
+const HK = { 'OBSBasic.StartStreaming': 'Stream starten', 'OBSBasic.StopStreaming': 'Stream beenden', 'OBSBasic.ForceStopStreaming': 'Stream sofort beenden', 'OBSBasic.StartRecording': 'Aufnahme starten', 'OBSBasic.StopRecording': 'Aufnahme stoppen',
+  'OBSBasic.PauseRecording': 'Aufnahme pausieren', 'OBSBasic.UnpauseRecording': 'Aufnahme fortsetzen', 'OBSBasic.SplitFile': 'Aufnahme teilen', 'OBSBasic.StartReplayBuffer': 'Replay-Buffer starten', 'OBSBasic.StopReplayBuffer': 'Replay-Buffer stoppen',
+  'OBSBasic.StartVirtualCam': 'Virtuelle Kamera an', 'OBSBasic.StopVirtualCam': 'Virtuelle Kamera aus', 'OBSBasic.EnablePreview': 'Vorschau an', 'OBSBasic.DisablePreview': 'Vorschau aus', 'OBSBasic.EnablePreviewProgram': 'Studio-Modus an',
+  'OBSBasic.DisablePreviewProgram': 'Studio-Modus aus', 'OBSBasic.ShowContextBar': 'Kontextleiste an', 'OBSBasic.HideContextBar': 'Kontextleiste aus', 'OBSBasic.Transition': 'Übergang', 'OBSBasic.ResetStats': 'Statistik zurücksetzen',
+  'OBSBasic.Screenshot': 'Screenshot (Programm)', 'OBSBasic.SelectedSourceScreenshot': 'Screenshot (Quelle)', 'ReplayBuffer.Save': 'Replay speichern', 'OBSBasic.AddChapterMarker': 'Kapitelmarke' };
+const hkLabel = (h) => HK[h] || h.replace(/^OBSBasic\./, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+
 function obsConnect() {
   if (OB.ws && OB.ws.readyState <= 1) return;
   OB.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=ctl`);
   OB.ws.onopen = () => { OB.ok = true; OB.try = 0; obsPaint(); };
   OB.ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m.t === 'bridge') { const was = OB.bridge.online && OB.bridge.state?.obs; OB.bridge = m; const now2 = m.online && m.state?.obs; if (now2 && !was) obsLoad(); if (!now2) OB.loaded = false; obsPaint(); }
+    if (m.t === 'bridge') { const was = OB.bridge.online && OB.bridge.state?.obs && OB.bridge.state?.allow !== false; OB.bridge = m; const now2 = obsLive(); if (now2 && !was) obsLoad(); if (!now2) OB.loaded = false; obsPaint(); }
     else if (m.t === 'res') { const p = OB.pend.get(m.id); if (!p) return; clearTimeout(p.t); OB.pend.delete(m.id); m.ok ? p.res(m.data || {}) : p.rej(new Error(m.error || 'Fehler')); }
     else if (m.t === 'ev') obsEvent(m.type, m.data);
+    else if (m.t === 'frame') { const im = $(m.which === 'pvw' ? '#obpvw' : '#obshot'); if (im) im.src = m.img; if (m.which === 'pgm') OB.pgm = m.img; else OB.pvw = m.img; }
+    else if (m.t === 'stats') obsStats(m);
     else if (m.t === 'meters') { OB.meters = m.l || {}; for (const [n, db] of Object.entries(OB.meters)) { const el = document.querySelector(`[data-meter="${CSS.escape(n)}"]`); if (el) el.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; } }
   };
-  OB.ws.onclose = () => { OB.ok = false; OB.loaded = false; for (const p of OB.pend.values()) { clearTimeout(p.t); p.rej(new Error('Verbindung getrennt')); } OB.pend.clear(); if (view === 'obs') { obsPaint(); if (!OB.key?.paused) setTimeout(obsConnect, Math.min(15000, 1000 * 2 ** OB.try++)); } };
+  OB.ws.onclose = () => { OB.ok = false; OB.loaded = false; for (const p of OB.pend.values()) { clearTimeout(p.t); p.rej(new Error('Verbindung getrennt')); } OB.pend.clear(); if (view === 'obs') { obsPaint(); if (!OB.key?.paused) setTimeout(obsConnect, Math.min(15000, 500 * 2 ** OB.try++)); } };
 }
 function obsClose() { try { OB.ws?.close(); } catch {} OB.ws = null; OB.ok = false; }
 function oreq(type, data = {}) {
-  return new Promise((res, rej) => { if (!OB.ok) return rej(new Error('Nicht verbunden.')); const id = ++OB.id; const t = setTimeout(() => { OB.pend.delete(id); rej(new Error('Keine Antwort von OBS.')); }, 12000);
+  return new Promise((res, rej) => { if (!OB.ok) return rej(new Error('Nicht verbunden.')); const id = ++OB.id; const t = setTimeout(() => { OB.pend.delete(id); rej(new Error('Keine Antwort von OBS.')); }, 15000);
     OB.pend.set(id, { res, rej, t }); OB.ws.send(JSON.stringify({ t: 'req', id, type, data })); });
 }
 const obsLive = () => OB.ok && OB.bridge.online && OB.bridge.state?.obs && OB.bridge.state?.allow !== false;
 async function obsLoad() {
   if (!obsLive()) return;
-  try {
-    const [sl, st, tl] = await Promise.all([oreq('GetSceneList'), oreq('GetStudioModeEnabled'), oreq('GetSceneTransitionList').catch(() => null)]);
-    OB.scenes = (sl.scenes || []).map((s) => s.sceneName).reverse(); OB.program = sl.currentProgramSceneName; OB.preview = sl.currentPreviewSceneName || ''; OB.studio = !!st.studioModeEnabled;
-    if (tl) { OB.trs = (tl.transitions || []).map((t) => t.transitionName); OB.tr = tl.currentSceneTransitionName || ''; }
-    await Promise.all([obsItems(), obsInputs(), obsStatus()]);
-    OB.loaded = true; obsPaint();
-  } catch (e) { toast('OBS: ' + e.message, { err: true }); }
+  try { OB.S = await oreq('_snapshot'); OB.loaded = true; OB.lastBytes = null; obsPaint(); obsPreview(true); }
+  catch (e) { toast('OBS: ' + e.message, { err: true }); }
 }
-async function obsItems() { const sc = OB.studio && OB.preview ? OB.preview : OB.program; if (!sc) return; try { OB.itemsScene = sc; OB.items = ((await oreq('GetSceneItemList', { sceneName: sc })).sceneItems || []).slice().reverse(); } catch { OB.items = []; } }
-async function obsInputs() {
-  const L = (await oreq('GetInputList')).inputs || [], out = [];
-  await Promise.all(L.map(async (i) => { try { const [mu, vo] = await Promise.all([oreq('GetInputMute', { inputName: i.inputName }), oreq('GetInputVolume', { inputName: i.inputName })]); out.push({ name: i.inputName, kind: i.inputKind, muted: mu.inputMuted, db: vo.inputVolumeDb }); } catch {} }));
-  const order = L.map((i) => i.inputName); OB.inputs = out.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-}
-async function obsStatus() {
-  const [s, r, st, rb] = await Promise.all([oreq('GetStreamStatus').catch(() => ({})), oreq('GetRecordStatus').catch(() => ({})), oreq('GetStats').catch(() => ({})), oreq('GetReplayBufferStatus').catch(() => null)]);
-  OB.stream = s; OB.rec = r; OB.stats = st; OB.replay = rb ? !!rb.outputActive : null;
-}
-async function obsShot() {
-  if (!OB.shotOn || OB.shotBusy || !obsLive() || !OB.program || document.visibilityState !== 'visible') return;
-  OB.shotBusy = true;
-  try { const d = await oreq('GetSourceScreenshot', { sourceName: OB.program, imageFormat: 'jpg', imageWidth: 640, imageCompressionQuality: 55 }); OB.shot = d.imageData; const im = $('#obshot'); if (im) im.src = OB.shot; } catch {}
-  OB.shotBusy = false;
+function obsPreview(force) { if (!obsLive() || !OB.loaded) return; const on = OB.shotOn && document.visibilityState === 'visible'; if (!force && Date.now() - OB.prevPing < 5000) return; OB.prevPing = Date.now(); oreq('_preview', { on, width: innerWidth > 1600 ? 960 : 640 }).catch(() => {}); }
+async function obsItemsReload() { const S = OB.S; if (!S) return; try { const [a, b] = await Promise.all([oreq('_items', { sceneName: S.program }), S.studio && S.preview ? oreq('_items', { sceneName: S.preview }) : null]); S.items = a.items; S.itemsPreview = b?.items || null; obsPaint('tab'); } catch {} }
+function obsStats(m) {
+  const S = OB.S; if (!S) return;
+  const b = m.stream?.outputBytes; if (m.stream?.outputActive && b != null) { if (OB.lastBytes) { const dt = (m.at - OB.lastBytes.at) / 1000; if (dt > 0) OB.kbps = Math.max(0, Math.round((b - OB.lastBytes.b) * 8 / 1000 / dt)); } OB.lastBytes = { b, at: m.at }; } else { OB.kbps = 0; OB.lastBytes = null; }
+  S.stats = m.stats; S.stream = m.stream; S.rec = m.rec; obsPaint('top');
 }
 function obsEvent(t, d) {
-  if (t === 'CurrentProgramSceneChanged') { OB.program = d.sceneName; obsItems().then(obsPaint); }
-  else if (t === 'CurrentPreviewSceneChanged') { OB.preview = d.sceneName; obsItems().then(obsPaint); }
-  else if (t === 'StudioModeStateChanged') { OB.studio = d.studioModeEnabled; obsItems().then(obsPaint); }
-  else if (t === 'SceneItemEnableStateChanged') { const it = OB.items.find((x) => x.sceneItemId === d.sceneItemId && d.sceneName === OB.itemsScene); if (it) { it.sceneItemEnabled = d.sceneItemEnabled; obsPaint('items'); } }
-  else if (t === 'InputMuteStateChanged') { const i = OB.inputs.find((x) => x.name === d.inputName); if (i) { i.muted = d.inputMuted; obsPaint('audio'); } }
-  else if (t === 'InputVolumeChanged') { const i = OB.inputs.find((x) => x.name === d.inputName); if (i && OB.drag !== i.name) { i.db = d.inputVolumeDb; obsPaint('audio'); } }
-  else if (t === 'StreamStateChanged') { OB.stream.outputActive = d.outputActive; obsPaint('top'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTED') toast('🔴 OBS streamt jetzt'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') toast('Stream in OBS beendet'); }
-  else if (t === 'RecordStateChanged') { OB.rec.outputActive = d.outputActive; OB.rec.outputPaused = d.outputState === 'OBS_WEBSOCKET_OUTPUT_PAUSED'; obsPaint('top'); }
-  else if (t === 'ReplayBufferStateChanged') { OB.replay = d.outputActive; obsPaint('top'); }
+  const S = OB.S; if (!S) return;
+  const inp = (n) => S.inputs.find((x) => x.name === n);
+  if (t === 'CurrentProgramSceneChanged') { S.program = d.sceneName; obsPaint('scenes'); obsItemsReload(); }
+  else if (t === 'CurrentPreviewSceneChanged') { S.preview = d.sceneName; obsPaint('scenes'); obsItemsReload(); }
+  else if (t === 'StudioModeStateChanged') { S.studio = d.studioModeEnabled; OB.pvw = ''; (S.studio ? oreq('GetCurrentPreviewScene').then((r) => { S.preview = r.currentPreviewSceneName || S.program; }).catch(() => { S.preview = S.program; }) : Promise.resolve()).then(() => { obsPaint(); obsItemsReload(); obsPreview(true); }); }
+  else if (t === 'SceneItemEnableStateChanged') { for (const it of [...(S.items || []), ...(S.itemsPreview || [])]) if (it.id === d.sceneItemId && it.scene === d.sceneName) it.on = d.sceneItemEnabled; obsPaint('tab'); }
+  else if (t === 'SceneItemLockStateChanged') { for (const it of [...(S.items || []), ...(S.itemsPreview || [])]) if (it.id === d.sceneItemId && it.scene === d.sceneName) it.locked = d.sceneItemLocked; obsPaint('tab'); }
+  else if (t === 'InputMuteStateChanged') { const i = inp(d.inputName); if (i) { i.muted = d.inputMuted; obsPaint('tab'); } }
+  else if (t === 'InputVolumeChanged') { const i = inp(d.inputName); if (i && OB.drag !== i.name) { i.db = d.inputVolumeDb; obsPaint('tab'); } }
+  else if (t === 'InputAudioMonitorTypeChanged') { const i = inp(d.inputName); if (i) { i.mon = d.monitorType; obsPaint('tab'); } }
+  else if (t === 'SourceFilterEnableStateChanged') { const f = S.filters.find((x) => x.source === d.sourceName)?.filters.find((x) => x.name === d.filterName); if (f) { f.on = d.filterEnabled; obsPaint('tab'); } }
+  else if (t === 'InputSettingsChanged') { const x = S.texts.find((y) => y.name === d.inputName); if (x && d.inputSettings?.text != null && document.activeElement?.dataset?.otext !== x.name) { x.text = d.inputSettings.text; obsPaint('tab'); } }
+  else if (/^MediaInput(PlaybackStarted|PlaybackEnded|ActionTriggered)$/.test(t)) { clearTimeout(OB.mt); OB.mt = setTimeout(async () => { try { const r = await oreq('_media'); S.medias = S.medias.map((x) => ({ name: x.name, ...(r.media[x.name] || {}) })); obsPaint('tab'); } catch {} }, 300); }
+  else if (t === 'StreamStateChanged') { S.stream.outputActive = d.outputActive; obsPaint('top'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTED') toast('🔴 OBS streamt jetzt'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') toast('Stream in OBS beendet'); }
+  else if (t === 'RecordStateChanged') { S.rec.outputActive = d.outputActive; S.rec.outputPaused = d.outputState === 'OBS_WEBSOCKET_OUTPUT_PAUSED'; obsPaint('top'); }
+  else if (t === 'ReplayBufferStateChanged') { S.replay = d.outputActive; obsPaint('top'); }
+  else if (t === 'VirtualcamStateChanged') { S.vcam = d.outputActive; obsPaint('top'); }
   else if (t === 'ReplayBufferSaved') toast('💾 Replay gespeichert');
-  else if (t === 'CurrentSceneTransitionChanged') { OB.tr = d.transitionName; obsPaint('scenes'); }
-  else if (/^(Scene(Created|Removed|NameChanged|ListChanged)|SceneItem(Created|Removed|ListReindexed)|Input(Created|Removed|NameChanged))$/.test(t)) { clearTimeout(OB.reT); OB.reT = setTimeout(obsLoad, 400); }
+  else if (t === 'RecordFileChanged') toast('Neue Aufnahmedatei');
+  else if (t === 'CurrentSceneTransitionChanged') { S.transition = d.transitionName; obsPaint('scenes'); }
+  else if (t === 'CurrentSceneTransitionDurationChanged') { S.trDur = d.transitionDuration; }
+  else if (/^(Scene(Created|Removed|NameChanged|ListChanged)|SceneItem(Created|Removed|ListReindexed)|Input(Created|Removed|NameChanged)|SourceFilter(Created|Removed|NameChanged))$/.test(t)) { clearTimeout(OB.reT); OB.reT = setTimeout(obsLoad, 350); }
 }
 const tc = (ms) => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; };
 function obsSetup(msg) {
   return `<div class="card"><div class="hd"><h3>${msg}</h3></div><div class="bd" style="display:grid;gap:14px">
     <p class="muted" style="margin:0"><b>Am einfachsten:</b> unten einen <b>festen OBS-Link</b> erzeugen und als Browser-Quelle in OBS einfügen – dann läuft alles automatisch mit OBS. Für den festen Link braucht G_Fragger nur Schritt 1. Alternativ geht es über ein Dock (Schritt 2–4), das muss dann aber offen bleiben.</p>
     <ol class="obsteps"><li><b>OBS-WebSocket einschalten:</b> In OBS oben auf <b>Werkzeuge → WebSocket-Servereinstellungen</b>. Haken bei „WebSocket-Server aktivieren“, Port 4455 lassen, „Authentifizierung aktivieren“ an und ein Passwort setzen. Übernehmen.</li>
-    <li><b>Dock hinzufügen:</b> In OBS oben auf <b>Docks → Benutzerdefinierte Browser-Docks</b>. Name: <code>G_Fragger Panel</code>, URL: <span class="row" style="gap:6px;display:inline-flex"><code>${esc(obsUrl())}</code><button class="btn sm" data-act="obs-copy">${I.copy || '📋'}Kopieren</button></span> → Anwenden.</li>
+    <li><b>Dock hinzufügen:</b> In OBS oben auf <b>Docks → Benutzerdefinierte Browser-Docks</b>. Name: <code>G_Fragger Panel</code>, URL: <span class="row" style="gap:6px;display:inline-flex"><code>${esc(obsUrl())}</code><button class="btn sm" data-act="obs-copy">${I.copy}Kopieren</button></span> → Anwenden.</li>
     <li><b>Im Dock anmelden:</b> Mit seinem Panel-Login anmelden, dann unter „OBS-Verbindung“ das WebSocket-Passwort aus Schritt 1 eintragen und „Verbinden“.</li>
-    <li>Fertig. Solange OBS offen ist, kannst du hier alles steuern. Im Dock sieht er, wer verbunden ist, und kann die Fernsteuerung jederzeit ausschalten.</li></ol></div></div>`;
+    <li>Fertig. Im Dock sieht er, wer verbunden ist, und kann die Fernsteuerung jederzeit ausschalten.</li></ol></div></div>`;
 }
 function obsTopHtml() {
-  const s = OB.stream, r = OB.rec, st = OB.stats, drop = st.outputTotalFrames ? (st.outputSkippedFrames / st.outputTotalFrames * 100) : 0;
+  const S = OB.S, s = S.stream || {}, r = S.rec || {}, st = S.stats || {}, drop = s.outputTotalFrames ? (s.outputSkippedFrames / s.outputTotalFrames * 100) : 0;
   const box = (v, l, cls = '') => `<div class="mt ${cls}"><b>${v}</b><small>${l}</small></div>`;
-  return `${box(s.outputActive ? tc(s.outputDuration) : 'Offline', s.outputActive ? '● Stream läuft' : 'Stream', s.outputActive ? 'red' : '')}${box(r.outputActive ? (r.outputPaused ? '⏸ ' : '') + tc(r.outputDuration) : 'Aus', 'Aufnahme', r.outputActive ? 'red' : '')}
-    ${box(st.activeFps ? Math.round(st.activeFps) : '–', 'FPS')}${box(st.cpuUsage != null ? Math.round(st.cpuUsage) + '%' : '–', 'CPU (OBS)', st.cpuUsage > 80 ? 'red' : '')}${box(s.outputActive ? drop.toFixed(1) + '%' : '–', 'Verlorene Frames', drop > 2 ? 'red' : '')}${box(st.renderSkippedFrames != null ? fmtN(st.renderSkippedFrames) : '–', 'Render-Lags')}
-    ${box(OB.bridge.by ? esc(OB.bridge.by) : '–', 'Dock von')}`;
+  const disk = st.availableDiskSpace != null ? (st.availableDiskSpace > 1024 ? (st.availableDiskSpace / 1024).toFixed(0) + ' GB' : Math.round(st.availableDiskSpace) + ' MB') : '–';
+  return `${box(s.outputActive ? tc(s.outputDuration) : 'Offline', s.outputActive ? '● Stream läuft' : 'Stream', s.outputActive ? 'red' : '')}${box(s.outputActive ? fmtN(OB.kbps) + ' kb/s' : '–', 'Bitrate', s.outputActive && OB.kbps < 1500 && OB.lastBytes ? 'red' : '')}${box(s.outputActive ? drop.toFixed(1) + '%' : '–', 'Verlorene Frames', drop > 2 || s.outputCongestion > 0.5 ? 'red' : '')}
+    ${box(r.outputActive ? (r.outputPaused ? '⏸ ' : '') + tc(r.outputDuration) : 'Aus', 'Aufnahme', r.outputActive ? 'red' : '')}${box(st.activeFps ? Math.round(st.activeFps) : '–', 'FPS', st.activeFps && st.activeFps < 50 ? 'red' : '')}${box(st.cpuUsage != null ? Math.round(st.cpuUsage) + '%' : '–', 'CPU (OBS)', st.cpuUsage > 80 ? 'red' : '')}
+    ${box(st.memoryUsage != null ? Math.round(st.memoryUsage) + ' MB' : '–', 'RAM (OBS)')}${box(st.averageFrameRenderTime != null ? st.averageFrameRenderTime.toFixed(1) + ' ms' : '–', 'Renderzeit')}${box(disk, 'Speicher frei', st.availableDiskSpace != null && st.availableDiskSpace < 10240 ? 'red' : '')}`;
 }
 function obsActsHtml() {
-  const s = OB.stream, r = OB.rec;
+  const S = OB.S, s = S.stream || {}, r = S.rec || {};
   return `<button class="ob big ${s.outputActive ? 'on' : ''}" data-act="obs-stream">${s.outputActive ? '⏹ Stream beenden' : '🔴 Stream starten'}</button>
     <button class="ob ${r.outputActive ? 'on' : ''}" data-act="obs-rec">${r.outputActive ? '⏹ Aufnahme stoppen' : '⏺ Aufnahme starten'}</button>
-    ${r.outputActive ? `<button class="ob" data-act="obs-pause">${r.outputPaused ? '▶ Fortsetzen' : '⏸ Pausieren'}</button>` : ''}
-    ${OB.replay == null ? '' : OB.replay ? `<button class="ob hot" data-act="obs-save">💾 Replay speichern</button><button class="ob sm" data-act="obs-rb" data-v="0">Replay-Buffer aus</button>` : `<button class="ob" data-act="obs-rb" data-v="1">Replay-Buffer starten</button>`}
-    <button class="ob ${OB.studio ? 'on2' : ''}" data-act="obs-studio">🎬 Studio-Modus ${OB.studio ? 'an' : 'aus'}</button>`;
+    ${r.outputActive ? `<button class="ob" data-act="obs-req" data-t="ToggleRecordPause">${r.outputPaused ? '▶ Fortsetzen' : '⏸ Pausieren'}</button><button class="ob sm" data-act="obs-req" data-t="CreateRecordChapter" data-ok="🔖 Kapitelmarke gesetzt">🔖 Kapitelmarke</button><button class="ob sm" data-act="obs-req" data-t="SplitRecordFile" data-ok="Aufnahme geteilt">✂ Datei teilen</button>` : ''}
+    ${S.replay == null ? '' : S.replay ? `<button class="ob hot" data-act="obs-save">💾 Replay speichern</button><button class="ob sm" data-act="obs-req" data-t="StopReplayBuffer">Replay-Buffer aus</button>` : `<button class="ob" data-act="obs-req" data-t="StartReplayBuffer" data-ok="Replay-Buffer läuft">Replay-Buffer starten</button>`}
+    <button class="ob ${S.studio ? 'on2' : ''}" data-act="obs-studio">🎬 Studio-Modus ${S.studio ? 'an' : 'aus'}</button>
+    ${S.vcam == null ? '' : `<button class="ob ${S.vcam ? 'on2' : ''}" data-act="obs-req" data-t="${S.vcam ? 'StopVirtualCam' : 'StartVirtualCam'}">📷 Virtuelle Kamera ${S.vcam ? 'an' : 'aus'}</button>`}
+    <button class="ob" data-act="obs-shot">📸 Screenshot</button>`;
 }
 function obsScenesHtml() {
-  return `<div class="osc">${OB.scenes.map((n) => `<button class="${n === OB.program ? 'pgm' : ''}${OB.studio && n === OB.preview ? ' pvw' : ''}" data-act="obs-scene" data-n="${esc(n)}">${n === OB.program ? '<i>LIVE</i>' : OB.studio && n === OB.preview ? '<i class="g">VORSCHAU</i>' : ''}${esc(n)}</button>`).join('') || '<span class="muted">Keine Szenen.</span>'}</div>
-    <div class="row" style="margin-top:12px">${OB.studio ? `<button class="btn p" data-act="obs-trans">⚡ Übergang zu „${esc(OB.preview)}“</button>` : ''}${OB.trs.length ? `<select id="obtr" style="width:auto">${OB.trs.map((t) => `<option${t === OB.tr ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}<small class="muted">${OB.studio ? 'Klick wählt die Vorschau, der Übergang schickt sie live.' : 'Klick schaltet die Szene sofort live.'}</small></div>`;
+  const S = OB.S;
+  return `<div class="osc">${S.scenes.map((n, k) => `<button class="${n === S.program ? 'pgm' : ''}${S.studio && n === S.preview ? ' pvw' : ''}" data-act="obs-scene" data-n="${esc(n)}">${n === S.program ? '<i>LIVE</i>' : S.studio && n === S.preview ? '<i class="g">VORSCHAU</i>' : ''}${OB.keys && k < 9 ? `<kbd>${k + 1}</kbd>` : ''}${esc(n)}</button>`).join('') || '<span class="muted">Keine Szenen.</span>'}</div>
+    <div class="row" style="margin-top:12px">${S.studio ? `<button class="btn p" data-act="obs-trans">⚡ Übergang${OB.keys ? ' <kbd>Leertaste</kbd>' : ''}</button>` : ''}${S.transitions.length ? `<select id="obtr" style="width:auto">${S.transitions.map((t) => `<option${t === S.transition ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}${S.trDur != null ? `<input id="obtrd" type="number" min="0" max="20000" step="50" value="${S.trDur}" style="width:100px" title="Dauer in ms"><small class="muted">ms</small>` : ''}
+      <label class="row" style="gap:8px;margin-left:auto;font-size:13px;font-weight:600;flex-wrap:nowrap" title="1–9 = Szene, Leertaste = Übergang, M = Mikro stumm"><span class="switch"><input type="checkbox" id="obkeys" ${OB.keys ? 'checked' : ''}><span></span></span>Tastenkürzel</label></div>`;
 }
-function obsItemsHtml() {
-  return `<div class="oit">${OB.items.map((it) => `<label class="row oi${it.sceneItemEnabled ? '' : ' off'}"><span class="switch"><input type="checkbox" data-oitem="${it.sceneItemId}" ${it.sceneItemEnabled ? 'checked' : ''}><span></span></span><span class="nm">${it.isGroup ? '📁 ' : ''}${esc(it.sourceName)}</span><small class="muted">${esc((it.inputKind || (it.isGroup ? 'Gruppe' : 'Szene')).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small></label>`).join('') || '<span class="muted">Diese Szene hat keine Quellen.</span>'}</div>`;
-}
-function obsAudioHtml() {
-  return `<div class="omixer">${OB.inputs.map((i) => `<div class="omx${i.muted ? ' mu' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b class="nm">${esc(i.name)}</b><span class="row" style="gap:6px;flex-wrap:nowrap"><small class="muted" style="font-family:var(--mono)">${i.db <= -99 ? '-∞' : i.db.toFixed(1)} dB</small><button class="btn sm ${i.muted ? 'danger' : 'ghost'}" data-act="obs-mute" data-n="${esc(i.name)}">${i.muted ? '🔇 Stumm' : '🔊'}</button></span></div>
+const TABS_O = [['items', 'Quellen'], ['audio', 'Audio'], ['filter', 'Filter'], ['media', 'Medien'], ['text', 'Texte'], ['hot', 'Hotkeys']];
+function obsTabHtml() {
+  const S = OB.S, t = OB.tab;
+  if (t === 'items') {
+    const block = (list, label) => `${label ? `<div class="osub">${label}</div>` : ''}${(list || []).map((it) => `<div class="row oi${it.on ? '' : ' off'}${it.child ? ' ch' : ''}"><span class="switch"><input type="checkbox" data-oitem="${it.id}" data-sc="${esc(it.scene)}" ${it.on ? 'checked' : ''}><span></span></span><span class="nm">${it.group ? '📁 ' : ''}${esc(it.name)}</span><small class="muted">${esc(String(it.kind).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small>
+      ${it.kind === 'browser_source' ? `<button class="btn sm ghost icon" data-act="obs-refresh" data-n="${esc(it.name)}" title="Browser neu laden">↻</button>` : ''}
+      <button class="btn sm ghost icon" data-act="obs-lock" data-id="${it.id}" data-sc="${esc(it.scene)}" data-v="${it.locked ? 0 : 1}" title="${it.locked ? 'Entsperren' : 'Sperren'}">${it.locked ? '🔒' : '🔓'}</button>
+      ${it.child ? '' : `<button class="btn sm ghost icon" data-act="obs-move" data-id="${it.id}" data-sc="${esc(it.scene)}" data-d="1" title="Nach oben">▲</button><button class="btn sm ghost icon" data-act="obs-move" data-id="${it.id}" data-sc="${esc(it.scene)}" data-d="-1" title="Nach unten">▼</button>`}</div>`).join('') || '<span class="muted">Keine Quellen.</span>'}`;
+    return S.studio && S.itemsPreview ? block(S.itemsPreview, `Vorschau · ${esc(S.preview)}`) + block(S.items, `Live · ${esc(S.program)}`) : block(S.items, '');
+  }
+  if (t === 'audio') return `<div class="omixer">${S.inputs.map((i) => `<div class="omx${i.muted ? ' mu' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b class="nm">${esc(i.name)}</b><span class="row" style="gap:6px;flex-wrap:nowrap"><small class="muted" style="font-family:var(--mono)">${i.db <= -99 ? '-∞' : i.db.toFixed(1)} dB</small><button class="btn sm ${i.muted ? 'danger' : 'ghost'}" data-act="obs-mute" data-n="${esc(i.name)}">${i.muted ? '🔇 Stumm' : '🔊'}</button></span></div>
     <div class="omtr"><i data-meter="${esc(i.name)}" style="width:${Math.max(0, ((OB.meters[i.name] ?? -60) + 60) / 60 * 100)}%"></i></div>
-    <input type="range" min="-60" max="0" step="0.5" value="${Math.max(-60, i.db)}" data-ovol="${esc(i.name)}" aria-label="Lautstärke ${esc(i.name)}"></div>`).join('') || '<span class="muted">Keine Audioquellen gefunden.</span>'}</div>`;
+    <div class="row" style="flex-wrap:nowrap;gap:10px"><input type="range" min="-60" max="0" step="0.5" value="${Math.max(-60, i.db)}" data-ovol="${esc(i.name)}" aria-label="Lautstärke ${esc(i.name)}"><select data-omon="${esc(i.name)}" style="width:auto;height:30px;font-size:12px">${MON.map(([v, l]) => `<option value="${v}"${i.mon === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>`).join('') || '<span class="muted">Keine Audioquellen gefunden.</span>'}</div>`;
+  if (t === 'filter') return S.filters.length ? S.filters.map((s) => `<div class="osub">${s.scene ? '🎬 ' : ''}${esc(s.source)}</div>${s.filters.map((f) => `<label class="row oi${f.on ? '' : ' off'}"><span class="switch"><input type="checkbox" data-ofil="${esc(f.name)}" data-src="${esc(s.source)}" ${f.on ? 'checked' : ''}><span></span></span><span class="nm">${esc(f.name)}</span><small class="muted">${esc(f.kind.replace(/_/g, ' ').replace(/ filter$/, ''))}</small></label>`).join('')}`).join('') : '<span class="muted">Keine Filter in OBS angelegt.</span>';
+  if (t === 'media') {
+    const st = { OBS_MEDIA_STATE_PLAYING: '▶ läuft', OBS_MEDIA_STATE_PAUSED: '⏸ pausiert', OBS_MEDIA_STATE_STOPPED: '⏹ gestoppt', OBS_MEDIA_STATE_ENDED: '✓ zu Ende' };
+    return `${S.medias.length ? S.medias.map((m) => `<div class="omx"><div class="row" style="justify-content:space-between"><b class="nm">${esc(m.name)}</b><small class="muted">${st[m.mediaState] || ''}${m.mediaDuration ? ` · ${tc(m.mediaCursor)} / ${tc(m.mediaDuration)}` : ''}</small></div>${m.mediaDuration ? `<div class="omtr"><i style="width:${Math.round((m.mediaCursor || 0) / m.mediaDuration * 100)}%;background:var(--v)"></i></div>` : ''}
+      <div class="row" style="gap:6px">${[['PLAY', '▶ Play'], ['PAUSE', '⏸ Pause'], ['RESTART', '↺ Neu starten'], ['STOP', '⏹ Stop'], ['PREVIOUS', '⏮'], ['NEXT', '⏭']].map(([a, l]) => `<button class="btn sm ghost" data-act="obs-media" data-n="${esc(m.name)}" data-a="${a}">${l}</button>`).join('')}</div></div>`).join('') : '<p class="muted" style="margin:0 0 10px">Keine Medienquellen (Videos/Sounds) in OBS.</p>'}
+      ${S.browsers.length ? `<div class="osub">Browser-Quellen neu laden <small class="muted" style="font-weight:500">z. B. wenn Alerts hängen</small></div><div class="row" style="gap:6px">${S.browsers.map((b) => `<button class="btn sm" data-act="obs-refresh" data-n="${esc(b.name)}">↻ ${esc(b.name)}</button>`).join('')}</div>` : ''}`;
+  }
+  if (t === 'text') return S.texts.length ? `<div style="display:grid;gap:12px">${S.texts.map((x) => `<div class="omx"><b class="nm">${esc(x.name)}</b><textarea data-otext="${esc(x.name)}" rows="2" maxlength="4000">${esc(x.text)}</textarea><div class="row" style="justify-content:flex-end"><button class="btn sm p" data-act="obs-text" data-n="${esc(x.name)}">Übernehmen</button></div></div>`).join('')}</div>` : '<span class="muted">Keine Text-Quellen in OBS. Lege in OBS eine „Text (GDI+)“-Quelle an, dann kannst du den Text hier live ändern (z. B. „Gleich zurück“ oder Tagesziel).</span>';
+  if (t === 'hot') { const q = OB.hk.toLowerCase(), L = S.hotkeys.filter((h) => !q || h.toLowerCase().includes(q) || hkLabel(h).toLowerCase().includes(q));
+    return `<input id="obhk" placeholder="Hotkey suchen …" value="${esc(OB.hk)}" style="margin-bottom:10px"><div class="ohk">${L.map((h) => `<button class="btn sm ghost" data-act="obs-hk" data-h="${esc(h)}" title="${esc(h)}">${esc(hkLabel(h))}</button>`).join('') || '<span class="muted">Nichts gefunden.</span>'}</div><small class="muted" style="display:block;margin-top:10px">Löst die Aktion in OBS aus – auch ohne dass eine Taste belegt ist. Plugins (z. B. Move, Advanced Scene Switcher) tauchen hier ebenfalls auf.</small>`; }
+  return '';
 }
 function vObs() {
-  const head = ph('OBS-Steuerung', 'G_Fraggers OBS fernsteuern – Szenen, Quellen, Audio, Stream und Aufnahme.', `<span class="pill" id="obstat"></span>`);
+  const head = ph('OBS-Steuerung', 'G_Fraggers OBS fernsteuern – alles, was er in OBS macht, nur von überall.', `<span class="pill" id="obstat"></span>`);
   return head + `<div id="obsbody"></div><div id="obkey">${obsKeyHtml()}</div>`;
 }
 function obsPaint(part) {
   if (view !== 'obs' || !$('#obsbody')) return;
-  const st = $('#obstat'); if (st) { const on = obsLive(); st.innerHTML = OB.key?.paused ? '⏸ Pausiert' : !OB.ok ? '⚪ Verbinde …' : !OB.bridge.online ? '🔴 OBS offline' : !OB.bridge.state?.obs ? '🟠 OBS nicht verbunden' : OB.bridge.state?.allow === false ? '⏸ Fernsteuerung aus' : '🟢 Verbunden'; st.style.color = on ? 'var(--gr)' : ''; }
+  const st = $('#obstat'); if (st) { const on = obsLive(); st.innerHTML = OB.key?.paused ? '⏸ Pausiert' : !OB.ok ? '⚪ Verbinde …' : !OB.bridge.online ? '🔴 OBS offline' : !OB.bridge.state?.obs ? '🟠 OBS nicht verbunden' : OB.bridge.state?.allow === false ? '⏸ Fernsteuerung aus' : `🟢 Verbunden${OB.bridge.by ? ' · ' + esc(OB.bridge.by) : ''}`; st.style.color = on ? 'var(--gr)' : ''; }
   const body = $('#obsbody');
   if (OB.key?.paused) { body.innerHTML = `<div class="card bd" style="text-align:center;padding:40px"><div style="font-size:40px">⏸</div><b>Die OBS-Fernsteuerung ist pausiert.</b><p class="muted">Ein Owner kann sie unten wieder auf „aktiv“ stellen.</p></div>`; return; }
   if (!OB.ok) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Verbinde mit dem Server …</div>'; return; }
   if (!OB.bridge.online) { body.innerHTML = obsSetup('OBS bei G_Fragger ist gerade nicht verbunden'); return; }
-  if (!OB.bridge.state?.obs) { body.innerHTML = `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Dock ist da, aber OBS ist nicht verbunden</b><span>Im Dock bei G_Fragger muss unter „OBS-Verbindung“ das WebSocket-Passwort stimmen und der WebSocket-Server in OBS an sein.</span></div></div>` + obsSetup('Einrichtung'); return; }
+  if (!OB.bridge.state?.obs) { body.innerHTML = `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Brücke ist da, aber OBS ist nicht verbunden</b><span>Das WebSocket-Passwort im Link/Dock muss stimmen und der WebSocket-Server in OBS an sein.</span></div></div>` + obsSetup('Einrichtung'); return; }
   if (OB.bridge.state?.allow === false) { body.innerHTML = `<div class="card bd" style="text-align:center;padding:40px"><div style="font-size:40px">⏸</div><b>G_Fragger hat die Fernsteuerung im Dock ausgeschaltet.</b><p class="muted">Sobald er sie wieder einschaltet, geht es hier sofort weiter.</p></div>`; return; }
-  if (!OB.loaded) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Lade Szenen und Quellen aus OBS …</div>'; return; }
+  if (!OB.loaded || !OB.S) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Lade alles aus OBS …</div>'; return; }
+  const S = OB.S;
   if (!$('#ob-top') || !part) {
     body.innerHTML = `<div class="mtop" id="ob-top">${obsTopHtml()}</div>
-      <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>Programm</h3><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Vorschau</label></div><div class="obshot">${OB.shot ? `<img id="obshot" src="${OB.shot}" alt="Vorschau der aktuellen Szene">` : '<img id="obshot" alt="Vorschau der aktuellen Szene">'}<span class="pill onair"><i></i>${esc(OB.program)}</span></div></div>
-        <div class="card"><div class="hd"><h3>Szenen</h3><small>${OB.scenes.length}</small></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
+      <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>${S.studio ? 'Vorschau & Programm' : 'Programm'}</h3><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Bild</label></div>
+          <div class="${S.studio ? 'obdual' : ''}">${S.studio ? `<div class="obshot pv"><img id="obpvw" ${OB.pvw ? `src="${OB.pvw}"` : ''} alt="Vorschau"><span class="pill" style="color:var(--gr)">VORSCHAU · ${esc(S.preview)}</span></div>` : ''}<div class="obshot"><img id="obshot" ${OB.pgm ? `src="${OB.pgm}"` : ''} alt="Programm"><span class="pill onair"><i></i>${esc(S.program)}</span></div></div></div>
+        <div class="card"><div class="hd"><h3>Szenen</h3><small>${S.scenes.length}</small></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
       <div class="mcol"><div class="card"><div class="hd"><h3>Steuerung</h3></div><div class="bd oacts" id="ob-acts">${obsActsHtml()}</div></div>
-        <div class="card"><div class="hd"><h3>Quellen</h3><small id="ob-isc">${esc(OB.itemsScene || '')}</small></div><div class="bd" id="ob-items">${obsItemsHtml()}</div></div>
-        <div class="card"><div class="hd"><h3>Audio-Mixer</h3></div><div class="bd" id="ob-audio">${obsAudioHtml()}</div></div></div></div>`;
+        <div class="card"><div class="tabs ctlt" id="ob-tabs">${TABS_O.map(([k, l]) => `<button class="${OB.tab === k ? 'on' : ''}" data-act="obs-tab" data-v="${k}">${l}${k === 'filter' && S.filters.length ? ` <small>${S.filters.reduce((a, x) => a + x.filters.length, 0)}</small>` : ''}</button>`).join('')}</div><div class="bd" id="ob-tab">${obsTabHtml()}</div></div></div></div>`;
     obsWire(); return;
   }
   if (part === 'top') { $('#ob-top').innerHTML = obsTopHtml(); $('#ob-acts').innerHTML = obsActsHtml(); }
-  if (part === 'items') $('#ob-items').innerHTML = obsItemsHtml();
-  if (part === 'audio' && !OB.drag) { $('#ob-audio').innerHTML = obsAudioHtml(); }
   if (part === 'scenes') $('#ob-scenes').innerHTML = obsScenesHtml();
+  if (part === 'tab' && !OB.drag && !(document.activeElement?.closest?.('#ob-tab') && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox')) $('#ob-tab').innerHTML = obsTabHtml();
   obsWire();
 }
 function obsWire() {
-  const so = $('#obshoton'); if (so) so.onchange = () => { OB.shotOn = so.checked; };
-  const tr = $('#obtr'); if (tr) tr.onchange = async () => { try { await oreq('SetCurrentSceneTransition', { transitionName: tr.value }); OB.tr = tr.value; } catch (e) { fail(e); } };
-  $$('[data-oitem]').forEach((c) => c.onchange = async () => { try { await oreq('SetSceneItemEnabled', { sceneName: OB.itemsScene, sceneItemId: +c.dataset.oitem, sceneItemEnabled: c.checked }); const it = OB.items.find((x) => x.sceneItemId === +c.dataset.oitem); if (it) it.sceneItemEnabled = c.checked; c.closest('.oi').classList.toggle('off', !c.checked); } catch (e) { c.checked = !c.checked; fail(e); } });
-  $$('[data-ovol]').forEach((r) => { const n = r.dataset.ovol; let t;
-    r.oninput = () => { OB.drag = n; const lab = r.closest('.omx').querySelector('small'); if (lab) lab.textContent = (+r.value <= -60 ? '-∞' : (+r.value).toFixed(1)) + ' dB'; clearTimeout(t); t = setTimeout(() => oreq('SetInputVolume', { inputName: n, inputVolumeDb: +r.value <= -60 ? -100 : +r.value }).catch(fail), 80); };
-    r.onchange = () => { const i = OB.inputs.find((x) => x.name === n); if (i) i.db = +r.value <= -60 ? -100 : +r.value; setTimeout(() => { OB.drag = null; }, 300); }; });
+  const so = $('#obshoton'); if (so) so.onchange = () => { OB.shotOn = so.checked; obsPreview(true); };
+  const ok = $('#obkeys'); if (ok) ok.onchange = () => { OB.keys = ok.checked; try { localStorage.setItem('gf-obs-keys', OB.keys ? '1' : '0'); } catch {} obsPaint('scenes'); toast(OB.keys ? 'Tastenkürzel an: 1–9 Szene, Leertaste Übergang, M Mikro' : 'Tastenkürzel aus'); };
+  const tr = $('#obtr'); if (tr) tr.onchange = async () => { try { await oreq('SetCurrentSceneTransition', { transitionName: tr.value }); OB.S.transition = tr.value; } catch (e) { fail(e); } };
+  const td = $('#obtrd'); if (td) td.onchange = async () => { try { await oreq('SetCurrentSceneTransitionDuration', { transitionDuration: Math.max(50, Math.min(20000, +td.value || 300)) }); } catch (e) { fail(e); } };
+  const hk = $('#obhk'); if (hk) hk.oninput = () => { OB.hk = hk.value; const p = hk.selectionStart; $('#ob-tab').innerHTML = obsTabHtml(); obsWire(); const n = $('#obhk'); n.focus(); n.setSelectionRange(p, p); };
+  $$('[data-oitem]').forEach((c) => c.onchange = async () => { const it = [...(OB.S.items || []), ...(OB.S.itemsPreview || [])].find((x) => x.id === +c.dataset.oitem && x.scene === c.dataset.sc); if (it) it.on = c.checked; c.closest('.oi').classList.toggle('off', !c.checked);
+    try { await oreq('SetSceneItemEnabled', { sceneName: c.dataset.sc, sceneItemId: +c.dataset.oitem, sceneItemEnabled: c.checked }); } catch (e) { if (it) it.on = !c.checked; c.checked = !c.checked; c.closest('.oi').classList.toggle('off', !c.checked); fail(e); } });
+  $$('[data-ofil]').forEach((c) => c.onchange = async () => { const f = OB.S.filters.find((x) => x.source === c.dataset.src)?.filters.find((x) => x.name === c.dataset.ofil); if (f) f.on = c.checked; c.closest('.oi').classList.toggle('off', !c.checked);
+    try { await oreq('SetSourceFilterEnabled', { sourceName: c.dataset.src, filterName: c.dataset.ofil, filterEnabled: c.checked }); } catch (e) { if (f) f.on = !c.checked; c.checked = !c.checked; fail(e); } });
+  $$('[data-omon]').forEach((s) => s.onchange = async () => { try { await oreq('SetInputAudioMonitorType', { inputName: s.dataset.omon, monitorType: s.value }); const i = OB.S.inputs.find((x) => x.name === s.dataset.omon); if (i) i.mon = s.value; } catch (e) { fail(e); } });
+  $$('[data-ovol]').forEach((r) => { const n = r.dataset.ovol; let t, last = 0;
+    const send = () => oreq('SetInputVolume', { inputName: n, inputVolumeDb: +r.value <= -60 ? -100 : +r.value }).catch(fail);
+    r.oninput = () => { OB.drag = n; const lab = r.closest('.omx').querySelector('small'); if (lab) lab.textContent = (+r.value <= -60 ? '-∞' : (+r.value).toFixed(1)) + ' dB'; clearTimeout(t); const now = Date.now(); if (now - last > 60) { last = now; send(); } else t = setTimeout(send, 60); };
+    r.onchange = () => { const i = OB.S.inputs.find((x) => x.name === n); if (i) i.db = +r.value <= -60 ? -100 : +r.value; send(); setTimeout(() => { OB.drag = null; }, 400); }; });
 }
+function obsSceneSwitch(n) {
+  const S = OB.S; if (!S) return; const prev = S.studio ? S.preview : S.program;
+  if (S.studio) S.preview = n; else S.program = n; obsPaint('scenes');
+  oreq(S.studio ? 'SetCurrentPreviewScene' : 'SetCurrentProgramScene', { sceneName: n }).then(() => obsItemsReload()).catch((e) => { if (S.studio) S.preview = prev; else S.program = prev; obsPaint('scenes'); fail(e); });
+}
+function obsMute(n) { const i = OB.S?.inputs.find((x) => x.name === n); if (i) { i.muted = !i.muted; obsPaint('tab'); } oreq('ToggleInputMute', { inputName: n }).catch((e) => { if (i) { i.muted = !i.muted; obsPaint('tab'); } fail(e); }); }
+document.addEventListener('keydown', (e) => {
+  if (view !== 'obs' || !OB.keys || !OB.S || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || $('.ov')) return;
+  if (/^[1-9]$/.test(e.key)) { const n = OB.S.scenes[+e.key - 1]; if (n) { e.preventDefault(); obsSceneSwitch(n); } }
+  else if (e.key === ' ' && OB.S.studio) { e.preventDefault(); oreq('TriggerStudioModeTransition').catch(fail); }
+  else if (e.key.toLowerCase() === 'm') { const mic = OB.S.inputs.find((i) => /mic|mikro/i.test(i.name) || /input_capture/.test(i.kind)); if (mic) { e.preventDefault(); obsMute(mic.name); toast(`${mic.name} ${mic.muted ? 'stumm' : 'an'}`); } }
+});
+document.addEventListener('visibilitychange', () => { if (view === 'obs') obsPreview(true); });
 after.obs = () => {
   obsConnect(); obsPaint(); obsKeyLoad();
-  clearInterval(OB.timer); let n = 0;
-  OB.timer = setInterval(async () => {
-    if (view !== 'obs') { clearInterval(OB.timer); obsClose(); return; }
-    n++;
-    if (obsLive() && OB.loaded) { if (n % 2 === 0) { try { await obsStatus(); obsPaint('top'); } catch {} } obsShot(); }
-  }, 1000);
+  clearInterval(OB.timer);
+  OB.timer = setInterval(() => { if (view !== 'obs') { clearInterval(OB.timer); if (obsLive()) oreq('_preview', { on: false }).catch(() => {}); setTimeout(obsClose, 200); return; } obsPreview(); }, 1000);
 };
 A['obs-copy'] = async () => { try { await navigator.clipboard.writeText(obsUrl()); toast('Link kopiert'); } catch { prompt('Link kopieren:', obsUrl()); } };
-A['obs-scene'] = async (b) => { const n = b.dataset.n; try { await oreq(OB.studio ? 'SetCurrentPreviewScene' : 'SetCurrentProgramScene', { sceneName: n }); if (OB.studio) OB.preview = n; else OB.program = n; await obsItems(); obsPaint(); obsShot(); } catch (e) { fail(e); } };
-A['obs-trans'] = async () => { try { await oreq('TriggerStudioModeTransition'); } catch (e) { fail(e); } };
-A['obs-studio'] = async () => { try { await oreq('SetStudioModeEnabled', { studioModeEnabled: !OB.studio }); } catch (e) { fail(e); } };
-A['obs-stream'] = async () => { const on = OB.stream.outputActive;
+A['obs-tab'] = (b) => { OB.tab = b.dataset.v; try { localStorage.setItem('gf-obs-tab', OB.tab); } catch {} $$('#ob-tabs button').forEach((x) => x.classList.toggle('on', x === b)); $('#ob-tab').innerHTML = obsTabHtml(); obsWire(); };
+A['obs-scene'] = (b) => obsSceneSwitch(b.dataset.n);
+A['obs-trans'] = () => oreq('TriggerStudioModeTransition').catch(fail);
+A['obs-studio'] = () => oreq('SetStudioModeEnabled', { studioModeEnabled: !OB.S.studio }).catch(fail);
+A['obs-req'] = async (b) => { b.disabled = true; try { await oreq(b.dataset.t); if (b.dataset.ok) toast(b.dataset.ok); } catch (e) { fail(e); } b.disabled = false; };
+A['obs-stream'] = async () => { const on = OB.S.stream.outputActive;
   if (!(await confirmDlg(on ? 'Stream wirklich beenden?' : 'Stream in OBS starten?', on ? 'Der Stream bei G_Fragger wird sofort beendet – für alle Zuschauer.' : 'OBS geht sofort live auf Twitch.', on ? 'Beenden' : 'Live gehen'))) return;
   try { await oreq(on ? 'StopStream' : 'StartStream'); toast(on ? 'Stream wird beendet …' : 'Stream startet …'); } catch (e) { fail(e); } };
-A['obs-rec'] = async () => { const on = OB.rec.outputActive; if (on && !(await confirmDlg('Aufnahme stoppen?', 'Die Aufnahme wird bei G_Fragger gespeichert und beendet.', 'Stoppen'))) return; try { await oreq(on ? 'StopRecord' : 'StartRecord'); } catch (e) { fail(e); } };
-A['obs-pause'] = async () => { try { await oreq(OB.rec.outputPaused ? 'ResumeRecord' : 'PauseRecord'); } catch (e) { fail(e); } };
-A['obs-save'] = async (b) => { b.disabled = true; try { await oreq('SaveReplayBuffer'); } catch (e) { fail(e); } setTimeout(() => { b.disabled = false; }, 1500); };
-A['obs-rb'] = async (b) => { try { await oreq(b.dataset.v === '1' ? 'StartReplayBuffer' : 'StopReplayBuffer'); } catch (e) { fail(e); } };
-A['obs-mute'] = async (b) => { try { await oreq('ToggleInputMute', { inputName: b.dataset.n }); } catch (e) { fail(e); } };
+A['obs-rec'] = async () => { const on = OB.S.rec.outputActive; if (on && !(await confirmDlg('Aufnahme stoppen?', 'Die Aufnahme wird bei G_Fragger gespeichert und beendet.', 'Stoppen'))) return; try { await oreq(on ? 'StopRecord' : 'StartRecord'); } catch (e) { fail(e); } };
+A['obs-save'] = async (b) => { b.disabled = true; try { await oreq('SaveReplayBuffer'); } catch (e) { fail(e); } setTimeout(() => { b.disabled = false; }, 1200); };
+A['obs-mute'] = (b) => obsMute(b.dataset.n);
+A['obs-lock'] = async (b) => { try { await oreq('SetSceneItemLocked', { sceneName: b.dataset.sc, sceneItemId: +b.dataset.id, sceneItemLocked: b.dataset.v === '1' }); } catch (e) { fail(e); } };
+A['obs-move'] = async (b) => { const list = (OB.S.items || []).concat(OB.S.itemsPreview || []).filter((x) => x.scene === b.dataset.sc && !x.child); const it = list.find((x) => x.id === +b.dataset.id); if (!it) return;
+  const max = Math.max(...list.map((x) => x.index)); const to = Math.max(0, Math.min(max, it.index + +b.dataset.d)); if (to === it.index) return;
+  try { await oreq('SetSceneItemIndex', { sceneName: b.dataset.sc, sceneItemId: it.id, sceneItemIndex: to }); obsItemsReload(); } catch (e) { fail(e); } };
+A['obs-refresh'] = async (b) => { try { await oreq('PressInputPropertiesButton', { inputName: b.dataset.n, propertyName: 'refreshnocache' }); toast(`↻ ${b.dataset.n} neu geladen`); } catch (e) { fail(e); } };
+A['obs-media'] = async (b) => { try { await oreq('TriggerMediaInputAction', { inputName: b.dataset.n, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_' + b.dataset.a }); } catch (e) { fail(e); } };
+A['obs-text'] = async (b) => { const ta = document.querySelector(`[data-otext="${CSS.escape(b.dataset.n)}"]`); try { await oreq('SetInputSettings', { inputName: b.dataset.n, inputSettings: { text: ta.value } }); const x = OB.S.texts.find((y) => y.name === b.dataset.n); if (x) x.text = ta.value; toast('Text geändert ✓'); } catch (e) { fail(e); } };
+A['obs-hk'] = async (b) => { try { await oreq('TriggerHotkeyByName', { hotkeyName: b.dataset.h }); toast(`⚡ ${hkLabel(b.dataset.h)}`); } catch (e) { fail(e); } };
+A['obs-shot'] = async (b) => { b.disabled = true; try { const d = await oreq('GetSourceScreenshot', { sourceName: OB.S.program, imageFormat: 'png', imageWidth: 1920 }); const a = document.createElement('a'); a.href = d.imageData; a.download = `G_Fragger-${OB.S.program.replace(/[^\w-]+/g, '_')}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`; document.body.appendChild(a); a.click(); a.remove(); toast('📸 Screenshot gespeichert'); } catch (e) { fail(e); } b.disabled = false; };
 
 // ---- OBS: fester Link (Browser-Quelle in OBS, kein Dock nötig)
 OB.key = null;

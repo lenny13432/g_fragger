@@ -529,3 +529,15 @@ label.f small{font-weight:400;color:var(--muted)}
 .omtr i{display:block;height:100%;background:linear-gradient(90deg,#3be8a0 0 70%,#ffb020 70% 88%,#ff3b5c 88%);background-size:var(--w,100%) 100%;transition:width .2s linear;border-radius:99px}
 .obsteps{margin:0;padding-left:20px;display:grid;gap:12px;line-height:1.55}
 .obsteps code{font-family:var(--mono);font-size:12.5px;background:var(--bg2);padding:3px 7px;border-radius:6px;border:1px solid var(--line);word-break:break-all}
+.obdual{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:#05030a}
+.obdual .obshot{border-radius:0}
+.obshot.pv .pill{border:1px solid var(--gr)}
+.osub{font:700 11px var(--body,inherit);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:12px 0 4px}
+.osub:first-child{margin-top:0}
+.oi.ch{padding-left:30px}
+.oi .btn.icon{width:28px;height:28px;padding:0;flex:none}
+.osc button kbd,.btn kbd{font:700 10px var(--mono);padding:1px 5px;border-radius:5px;border:1px solid var(--line);background:#0006;color:var(--muted);margin-right:6px}
+.osc button kbd{position:absolute;right:8px;top:6px;margin:0}
+.ohk{display:flex;flex-wrap:wrap;gap:6px;max-height:360px;overflow:auto}
+.omx textarea{width:100%;resize:vertical;min-height:54px;border-radius:10px;border:1px solid var(--line);background:#07040e;color:var(--fg);padding:8px 10px;font:inherit}
+#ob-tab{max-height:520px;overflow:auto}
