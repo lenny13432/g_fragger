@@ -1385,7 +1385,7 @@ function oreq(type, data = {}) {
 const obsLive = () => OB.ok && OB.bridge.online && OB.bridge.state?.obs && OB.bridge.state?.allow !== false;
 async function obsLoad() {
   if (!obsLive()) return;
-  try { OB.S = await oreq('_snapshot'); OB.loaded = true; OB.lastBytes = null; obsPaint(); obsPreview(true); }
+  try { OB.S = await oreq('_snapshot'); OB.loaded = true; OB.lastBytes = null; obsPaint(); obsPreview(true); if (OB.lay?.on) layLoad(); }
   catch (e) { toast('OBS: ' + e.message, { err: true }); }
 }
 function obsPreview(force) { if (!obsLive() || !OB.loaded) return; const on = OB.shotOn && document.visibilityState === 'visible'; if (!force && Date.now() - OB.prevPing < 5000) return; OB.prevPing = Date.now(); oreq('_preview', { on, width: innerWidth > 1600 ? 960 : 640 }).catch(() => {}); }
@@ -1398,8 +1398,8 @@ function obsStats(m) {
 function obsEvent(t, d) {
   const S = OB.S; if (!S) return;
   const inp = (n) => S.inputs.find((x) => x.name === n);
-  if (t === 'CurrentProgramSceneChanged') { S.program = d.sceneName; obsPaint('scenes'); obsItemsReload(); }
-  else if (t === 'CurrentPreviewSceneChanged') { S.preview = d.sceneName; obsPaint('scenes'); obsItemsReload(); }
+  if (t === 'CurrentProgramSceneChanged') { S.program = d.sceneName; obsPaint('scenes'); obsItemsReload(); if (OB.lay?.on && !S.studio) { OB.lay.sel = null; layLoad(); } const pill = $('#obshot')?.parentElement?.querySelector('.pill'); if (pill) pill.innerHTML = `<i></i>${esc(d.sceneName)}`; }
+  else if (t === 'CurrentPreviewSceneChanged') { S.preview = d.sceneName; obsPaint('scenes'); obsItemsReload(); if (OB.lay?.on && S.studio) { OB.lay.sel = null; layLoad(); } }
   else if (t === 'StudioModeStateChanged') { S.studio = d.studioModeEnabled; OB.pvw = ''; (S.studio ? oreq('GetCurrentPreviewScene').then((r) => { S.preview = r.currentPreviewSceneName || S.program; }).catch(() => { S.preview = S.program; }) : Promise.resolve()).then(() => { obsPaint(); obsItemsReload(); obsPreview(true); }); }
   else if (t === 'SceneItemEnableStateChanged') { for (const it of [...(S.items || []), ...(S.itemsPreview || [])]) if (it.id === d.sceneItemId && it.scene === d.sceneName) it.on = d.sceneItemEnabled; obsPaint('tab'); }
   else if (t === 'SceneItemLockStateChanged') { for (const it of [...(S.items || []), ...(S.itemsPreview || [])]) if (it.id === d.sceneItemId && it.scene === d.sceneName) it.locked = d.sceneItemLocked; obsPaint('tab'); }
@@ -1457,7 +1457,7 @@ const TABS_O = [['items', 'Quellen'], ['audio', 'Audio'], ['filter', 'Filter'], 
 function obsTabHtml() {
   const S = OB.S, t = OB.tab;
   if (t === 'items') {
-    const block = (list, label) => `${label ? `<div class="osub">${label}</div>` : ''}${(list || []).map((it) => `<div class="row oi${it.on ? '' : ' off'}${it.child ? ' ch' : ''}"><span class="switch"><input type="checkbox" data-oitem="${it.id}" data-sc="${esc(it.scene)}" ${it.on ? 'checked' : ''}><span></span></span><span class="nm">${it.group ? '📁 ' : ''}${esc(it.name)}</span><small class="muted">${esc(String(it.kind).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small>
+    const block = (list, label) => `${label ? `<div class="osub">${label}</div>` : ''}${(list || []).map((it) => `<div class="row oi${it.on ? '' : ' off'}${it.child ? ' ch' : ''}"><span class="switch"><input type="checkbox" data-oitem="${it.id}" data-sc="${esc(it.scene)}" ${it.on ? 'checked' : ''}><span></span></span><span class="nm" data-act="lay-pick" data-id="${it.id}" data-sc="${esc(it.scene)}" style="cursor:pointer">${it.group ? '📁 ' : ''}${esc(it.name)}</span><small class="muted">${esc(String(it.kind).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small>
       ${it.kind === 'browser_source' ? `<button class="btn sm ghost icon" data-act="obs-refresh" data-n="${esc(it.name)}" title="Browser neu laden">↻</button>` : ''}
       <button class="btn sm ghost icon" data-act="obs-edit" data-id="${it.id}" data-sc="${esc(it.scene)}" title="Bearbeiten">⚙</button>
       <button class="btn sm ghost icon" data-act="obs-lock" data-id="${it.id}" data-sc="${esc(it.scene)}" data-v="${it.locked ? 0 : 1}" title="${it.locked ? 'Entsperren' : 'Sperren'}">${it.locked ? '🔒' : '🔓'}</button>
@@ -1497,12 +1497,12 @@ function obsPaint(part) {
   const S = OB.S;
   if (!$('#ob-top') || !part) {
     body.innerHTML = `<div class="mtop" id="ob-top">${obsTopHtml()}</div>
-      <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>${S.studio ? 'Vorschau & Programm' : 'Programm'}</h3><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Bild</label></div>
+      <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>${S.studio ? 'Vorschau & Programm' : 'Programm'}</h3><span class="row" style="gap:10px;flex-wrap:nowrap"><button class="btn sm${OB.lay?.on ? ' p' : ''}" id="olaybtn" data-act="lay-toggle">${OB.lay?.on ? '✓ Fertig' : '✥ Anordnen'}</button><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Bild</label></span></div>
           <div class="${S.studio ? 'obdual' : ''}">${S.studio ? `<div class="obshot pv"><img id="obpvw" ${OB.pvw ? `src="${OB.pvw}"` : ''} alt="Vorschau"><span class="pill" style="color:var(--gr)">VORSCHAU · ${esc(S.preview)}</span></div>` : ''}<div class="obshot"><img id="obshot" ${OB.pgm ? `src="${OB.pgm}"` : ''} alt="Programm"><span class="pill onair"><i></i>${esc(S.program)}</span></div></div></div>
         <div class="card"><div class="hd"><h3>Szenen <small class="muted">${S.scenes.length}</small></h3><span class="row" style="gap:6px"><button class="btn sm ghost" data-act="obs-scedit">✎ Bearbeiten</button><button class="btn sm" data-act="obs-scnew">${I.plus}Szene</button></span></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
       <div class="mcol"><div class="card"><div class="hd"><h3>Steuerung</h3></div><div class="bd oacts" id="ob-acts">${obsActsHtml()}</div></div>
         <div class="card"><div class="tabs ctlt" id="ob-tabs">${TABS_O.map(([k, l]) => `<button class="${OB.tab === k ? 'on' : ''}" data-act="obs-tab" data-v="${k}">${l}${k === 'filter' && S.filters.length ? ` <small>${S.filters.reduce((a, x) => a + x.filters.length, 0)}</small>` : ''}</button>`).join('')}</div><div class="bd" id="ob-tab">${obsTabHtml()}</div></div></div></div>`;
-    obsWire(); return;
+    obsWire(); if (OB.lay?.on) setTimeout(() => layDraw(), 0); return;
   }
   if (part === 'top') { $('#ob-top').innerHTML = obsTopHtml(); $('#ob-acts').innerHTML = obsActsHtml(); }
   if (part === 'scenes') $('#ob-scenes').innerHTML = obsScenesHtml();
@@ -1572,7 +1572,7 @@ const OBK = {
   mic: [/^wasapi_input_capture$/, /^coreaudio_input_capture$/, /^pulse_input_capture$/], desk: [/^wasapi_output_capture$/, /^coreaudio_output_capture$/, /^pulse_output_capture$/],
   cam: [/^dshow_input$/, /^av_capture_input(_v\d)?$/, /^macos-avcapture(-fast)?$/, /^v4l2_input$/], game: [/^game_capture$/], window: [/^window_capture$/, /^xcomposite_input$/], monitor: [/^monitor_capture$/, /^screen_capture$/, /^display_capture$/, /^xshm_input(_v\d)?$/]
 };
-const ADD_TYPES = [['text', '🔤 Text'], ['browser', '🌐 Browser / Website'], ['imageurl', '🖼 Bild oder GIF (Link)'], ['color', '🎨 Farbfläche'], ['media', '🎞 Video / Sound'], ['mic', '🎤 Audio-Eingang (Mikrofon)'], ['desk', '🔊 Audio-Ausgang (Desktop)'],
+const ADD_TYPES = [['upload', '📁 Eigene Datei hochladen (Bild, GIF, Video, Sound)'], ['myfile', '🗂 Aus „Dateien“ im Panel'], ['text', '🔤 Text'], ['browser', '🌐 Browser / Website'], ['imageurl', '🖼 Bild oder GIF (Link)'], ['color', '🎨 Farbfläche'], ['media', '🎞 Video / Sound'], ['mic', '🎤 Audio-Eingang (Mikrofon)'], ['desk', '🔊 Audio-Ausgang (Desktop)'],
   ['cam', '📷 Kamera', 1], ['game', '🎮 Spielaufnahme', 1], ['window', '🪟 Fensteraufnahme', 1], ['monitor', '🖥 Bildschirmaufnahme', 1], ['existing', '♻ Vorhandene Quelle']];
 const DEVPROP = (k) => /input_capture|output_capture/.test(k) ? 'device_id' : k === 'dshow_input' ? 'video_device_id' : /av_capture|avcapture/.test(k) ? 'device' : k === 'v4l2_input' ? 'device_id' : /^(window_capture|game_capture|xcomposite_input)$/.test(k) ? 'window' : /^monitor_capture$/.test(k) ? 'monitor_id' : k === 'display_capture' || k === 'screen_capture' ? 'display' : '';
 const kindFor = (t) => (OB.S?.kinds || []).find((k) => (OBK[t] || []).some((re) => re.test(k))) || '';
@@ -1592,12 +1592,24 @@ A['obs-scdel'] = async (b) => { if (b.dataset.n === OB.S.program) return toast('
 // Quelle hinzufügen
 A['obs-add'] = () => {
   const cur = ocur(), cap = capOK();
-  const opts = ADD_TYPES.filter(([t]) => t === 'existing' || t === 'imageurl' || kindFor(t)).map(([t, l, c]) => `<option value="${t}" ${c && !cap ? 'disabled' : ''}>${l}${c && !cap ? ' (nicht freigegeben)' : ''}</option>`).join('');
+  const opts = ADD_TYPES.filter(([t]) => ['existing', 'imageurl', 'upload', 'myfile'].includes(t) || kindFor(t)).map(([t, l, c]) => `<option value="${t}" ${c && !cap ? 'disabled' : ''}>${l}${c && !cap ? ' (nicht freigegeben)' : ''}</option>`).join('');
   const m = modal({ title: 'Quelle hinzufügen', wide: true, body: `<div class="g2"><label class="f">Art<select id="oat">${opts}</select></label><label class="f">In Szene<select id="oas">${OB.S.scenes.map((s) => `<option${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label></div><div id="oaf" style="display:grid;gap:12px;margin-top:12px"></div>
     ${cap ? '' : '<small class="muted" style="display:block;margin-top:10px">Kamera, Spiel-, Fenster- und Bildschirmaufnahme kann G_Fragger im Dock („Aufnahme-Quellen erlauben“) oder beim festen Link freigeben.</small>'}`, ok: 'Hinzufügen',
     onOk: async (m) => {
       const t = $('#oat', m).value, sceneName = $('#oas', m).value, v = (id) => $('#' + id, m)?.value ?? '';
       if (t === 'existing') { await oreq('CreateSceneItem', { sceneName, sourceName: v('oaex'), sceneItemEnabled: true }); toast('Quelle eingefügt'); return; }
+      if (t === 'upload' || t === 'myfile') {
+        let id, type, w, h, fname;
+        if (t === 'upload') { const file = $('#oaup', m).files[0]; if (!file) throw new Error('Bitte eine Datei auswählen.'); type = file.type; fname = file.name; if (!mediaKind(type)) throw new Error('Nur Bilder, GIFs, Videos und Sounds (kein SVG).');
+          if (mediaKind(type) === 'image') ({ w, h } = await imgSize(file));
+          const pr = $('#oaprog', m); pr.hidden = false; const r = await uploadOne(file, 'OBS', (x) => { pr.firstElementChild.style.width = Math.round(x * 100) + '%'; }); id = r.id; }
+        else { const f = S.files.find((x) => x.id === +v('oafile')); if (!f) throw new Error('Bitte eine Datei auswählen.'); id = f.id; type = f.type; fname = f.name; }
+        const sh = await api(`/files/${id}/share`, { method: 'POST' });
+        if (mediaKind(type) === 'image' && !w) ({ w, h } = await new Promise((res) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 800, h: 600 }); im.src = sh.url; }));
+        const name = v('oan').trim() || uniqName(fname.replace(/\.[^.]+$/, ''));
+        await obsCreateFromFile({ sceneName, name, url: sh.url, type, w, h, loop: $('#oalp', m)?.checked, fit: v('oafit') });
+        toast(`➕ ${name} in OBS eingefügt`); if (t === 'upload') load(true); return;
+      }
       const name = v('oan').trim() || uniqName('Quelle'); let kind = kindFor(t === 'imageurl' ? 'browser' : t), st = {};
       if (t === 'text') st = /gdiplus/.test(kind) ? { text: v('oatx'), font: { face: 'Arial', size: +v('oasz') || 72, style: 'Bold' }, color: hex2abgr(v('oacl')) } : { text: v('oatx'), font: { face: 'Sans Serif', size: +v('oasz') || 72 }, color1: hex2abgr(v('oacl')), color2: hex2abgr(v('oacl')) };
       else if (t === 'browser') st = { url: v('oau'), width: +v('oaw') || 1920, height: +v('oah') || 1080 };
@@ -1611,8 +1623,13 @@ A['obs-add'] = () => {
       if (DEVPROP(kind)) setTimeout(() => obsEditSource({ name, kind, scene: sceneName }), 800);
     } });
   const f = () => { const t = $('#oat', m).value, box = $('#oaf', m), def = { text: 'Text', browser: 'Browser', imageurl: 'Bild', color: 'Farbe', media: 'Video', mic: 'Mikrofon', desk: 'Desktop-Audio', cam: 'Kamera', game: 'Spielaufnahme', window: 'Fensteraufnahme', monitor: 'Bildschirmaufnahme' }[t];
+    if (t === 'upload' || t === 'myfile') { setTimeout(() => { const fi = $('#oaup', m); if (fi) fi.onchange = () => { const n = $('#oan', m); if (n && fi.files[0]) n.value = uniqName(fi.files[0].name.replace(/\.[^.]+$/, '')); }; }, 0); }
     const nm = t === 'existing' ? '' : `<label class="f">Name<input id="oan" maxlength="60" value="${esc(uniqName(def || 'Quelle'))}"></label>`;
+    const fitSel = `<label class="f">Platzierung<select id="oafit"><option value="">Originalgröße (oben links)</option><option value="fit">Einpassen</option><option value="full">Vollbild (gestreckt)</option><option value="center">Mitte</option><option value="br">Klein unten rechts</option><option value="bl">Klein unten links</option><option value="tr">Klein oben rechts</option><option value="tl">Klein oben links</option></select></label>`;
+    const medFiles = (S.files || []).filter((f) => mediaKind(f.type));
     box.innerHTML = nm + ({
+      upload: `<label class="f">Datei <small>max. 20 MB · PNG, JPG, GIF, WebP, MP4, WebM, MP3, WAV, OGG</small><input id="oaup" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,audio/*" required></label><div class="prog" id="oaprog" hidden style="height:8px"><i style="width:0%"></i></div>${fitSel}<label class="row" style="gap:10px;font-weight:600"><input type="checkbox" id="oalp" style="width:auto">Video/Sound in Schleife</label><small class="muted">Die Datei wird im Panel gespeichert und über einen geheimen Link in OBS geladen – G_Fragger muss nichts herunterladen.</small>`,
+      myfile: medFiles.length ? `<label class="f">Datei<select id="oafile">${medFiles.map((f) => `<option value="${f.id}">${esc(f.name)} · ${esc(mediaKind(f.type))}</option>`).join('')}</select></label>${fitSel}<label class="row" style="gap:10px;font-weight:600"><input type="checkbox" id="oalp" style="width:auto">Video/Sound in Schleife</label>` : '<span class="muted">Unter „Dateien“ sind noch keine Bilder, Videos oder Sounds. Nimm „Eigene Datei hochladen“.</span>',
       text: `<label class="f">Text<textarea id="oatx" rows="2">Bin gleich zurück!</textarea></label><div class="g2"><label class="f">Schriftgröße<input id="oasz" type="number" value="72" min="8" max="500"></label><label class="f">Farbe<input id="oacl" type="color" value="#ffffff"></label></div>`,
       browser: `<label class="f">URL<input id="oau" type="url" placeholder="https://…" required></label><div class="g2"><label class="f">Breite<input id="oaw" type="number" value="1920"></label><label class="f">Höhe<input id="oah" type="number" value="1080"></label></div>`,
       imageurl: `<label class="f">Link zum Bild/GIF<input id="oau" type="url" placeholder="https://…/bild.png" required></label><div class="g2"><label class="f">Breite<input id="oaw" type="number" value="800"></label><label class="f">Höhe<input id="oah" type="number" value="600"></label></div><small class="muted">Wird als Browser-Quelle angelegt – funktioniert mit jedem Bild-Link, auch GIFs.</small>`,
@@ -1646,7 +1663,8 @@ async function obsEditSource(it) {
   const cv = S.canvas || { w: 1920, h: 1080 };
   const tfh = tf ? `<div class="osub">Position & Größe</div><div class="row" style="gap:6px">${[['full', '⛶ Vollbild'], ['center', '◎ Mitte'], ['tl', '◰ Oben links'], ['tr', '◳ Oben rechts'], ['bl', '◱ Unten links'], ['br', '◲ Unten rechts'], ['reset', '↺ Original']].map(([v, l]) => `<button type="button" class="btn sm ghost" data-lay="${v}">${l}</button>`).join('')}</div>
     <div class="g2" style="grid-template-columns:repeat(4,minmax(0,1fr))"><label class="f">X<input id="oe-x" type="number" value="${Math.round(tf.positionX)}"></label><label class="f">Y<input id="oe-y" type="number" value="${Math.round(tf.positionY)}"></label><label class="f">Größe %<input id="oe-sc" type="number" value="${Math.round((tf.scaleX || 1) * 100)}" min="1" max="1000"></label><label class="f">Drehung °<input id="oe-r" type="number" value="${Math.round(tf.rotation || 0)}" min="-360" max="360"></label></div>
-    <small class="muted">Leinwand ${cv.w}×${cv.h} · Quelle ${Math.round(tf.sourceWidth)}×${Math.round(tf.sourceHeight)}</small>` : '';
+    <div class="g2" style="grid-template-columns:repeat(4,minmax(0,1fr))"><label class="f">Zuschneiden links<input id="oe-cl0" type="number" min="0" value="${tf.cropLeft || 0}"></label><label class="f">rechts<input id="oe-cr0" type="number" min="0" value="${tf.cropRight || 0}"></label><label class="f">oben<input id="oe-ct0" type="number" min="0" value="${tf.cropTop || 0}"></label><label class="f">unten<input id="oe-cb0" type="number" min="0" value="${tf.cropBottom || 0}"></label></div>
+    <small class="muted">Leinwand ${cv.w}×${cv.h} · Quelle ${Math.round(tf.sourceWidth)}×${Math.round(tf.sourceHeight)} · Tipp: Mit „✥ Anordnen“ auf dem Live-Bild kannst du Quellen direkt mit der Maus ziehen.</small>` : '';
   const adv = isInput ? `<details><summary class="muted" style="cursor:pointer">Erweitert: alle Einstellungen (JSON)</summary><textarea id="oe-json" rows="8" style="width:100%;font-family:var(--mono);font-size:12px;margin-top:8px">${esc(JSON.stringify(st, null, 2))}</textarea><small class="muted">Für Profis: Hier kannst du jede Einstellung ändern, die OBS für diese Quelle kennt.</small></details>` : '';
   const m = modal({ title: `${it.name} bearbeiten`, wide: true, body: `<label class="f">Name<input id="oe-n" maxlength="60" value="${esc(it.name)}"></label>${sets ? `<div class="osub">Einstellungen</div>${sets}` : ''}${tfh}${adv}
     <div class="osub">Aktionen</div><div class="row" style="gap:6px">${itemId ? `<button type="button" class="btn sm" data-oa="dup">⧉ Duplizieren</button><button type="button" class="btn sm" data-oa="rm">Aus Szene entfernen</button>` : ''}${isInput ? '<button type="button" class="btn sm danger" data-oa="del">🗑 Komplett löschen</button>' : ''}${k === 'browser_source' ? '<button type="button" class="btn sm" data-oa="ref">↻ Neu laden</button>' : ''}</div>`, ok: 'Speichern',
@@ -1663,9 +1681,11 @@ async function obsEditSource(it) {
       if (isInput && (Object.keys(ns).length || jsonSet)) await oreq('SetInputSettings', { inputName: it.name, inputSettings: { ...(jsonSet || {}), ...ns } });
       if (tf && itemId) { const sc = (+v('oe-sc').value || 100) / 100; const nt = { positionX: +v('oe-x').value, positionY: +v('oe-y').value, rotation: +v('oe-r').value };
         if (Math.abs(sc - (tf.scaleX || 1)) > 0.001) Object.assign(nt, { scaleX: sc, scaleY: sc, boundsType: 'OBS_BOUNDS_NONE' });
-        if (nt.positionX !== Math.round(tf.positionX) || nt.positionY !== Math.round(tf.positionY) || nt.rotation !== Math.round(tf.rotation || 0) || nt.scaleX) await oreq('SetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId, sceneItemTransform: nt }); }
+        const crop = { cropLeft: Math.max(0, +v('oe-cl0').value || 0), cropRight: Math.max(0, +v('oe-cr0').value || 0), cropTop: Math.max(0, +v('oe-ct0').value || 0), cropBottom: Math.max(0, +v('oe-cb0').value || 0) };
+        if (crop.cropLeft !== (tf.cropLeft || 0) || crop.cropRight !== (tf.cropRight || 0) || crop.cropTop !== (tf.cropTop || 0) || crop.cropBottom !== (tf.cropBottom || 0)) Object.assign(nt, crop);
+        if (nt.positionX !== Math.round(tf.positionX) || nt.positionY !== Math.round(tf.positionY) || nt.rotation !== Math.round(tf.rotation || 0) || nt.scaleX || nt.cropLeft != null) await oreq('SetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId, sceneItemTransform: nt }); }
       const nn = v('oe-n').value.trim(); if (nn && nn !== it.name) await oreq(isInput ? 'SetInputName' : 'SetSceneName', isInput ? { inputName: it.name, newInputName: nn } : { sceneName: it.name, newSceneName: nn });
-      toast('Gespeichert ✓'); obsItemsReload();
+      toast('Gespeichert ✓'); obsItemsReload(); if (OB.lay.on) setTimeout(layLoad, 200);
     } });
   // Schnell-Layouts
   m.querySelectorAll('[data-lay]').forEach((b) => b.onclick = async () => {
@@ -1726,6 +1746,125 @@ A['obs-fedit'] = async (b) => {
       if (k === 'gain_filter') ns.db = +$('#ofq', m).value; if (k === 'noise_gate_filter') { ns.close_threshold = +$('#ofq1', m).value; ns.open_threshold = +$('#ofq2', m).value; } if (k === 'compressor_filter') { ns.ratio = +$('#ofq1', m).value; ns.threshold = +$('#ofq2', m).value; } if (k === 'noise_suppress_filter_v2') ns.method = $('#ofq', m).value;
       await oreq('SetSourceFilterSettings', { sourceName: b.dataset.src, filterName: b.dataset.f, filterSettings: ns, overlay: false }); toast('Filter gespeichert ✓'); } });
 };
+
+
+// ---- OBS: eigene Dateien als Quelle
+const mediaKind = (t) => /^image\//.test(t) && !/svg/.test(t) ? 'image' : /^video\//.test(t) ? 'video' : /^audio\//.test(t) ? 'audio' : '';
+const imgSize = (file) => new Promise((res) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => { res({ w: im.naturalWidth, h: im.naturalHeight }); URL.revokeObjectURL(u); }; im.onerror = () => res({ w: 800, h: 600 }); im.src = u; });
+async function obsCreateFromFile({ sceneName, name, url, type, w, h, loop, fit }) {
+  const mk = mediaKind(type);
+  if (mk === 'image') {
+    await oreq('CreateInput', { sceneName, inputName: name, inputKind: kindFor('browser') || 'browser_source', sceneItemEnabled: true,
+      inputSettings: { url, width: w || 800, height: h || 600, css: 'body{background:transparent;margin:0;overflow:hidden}img{width:100vw;height:100vh;object-fit:contain}', shutdown: false } });
+  } else {
+    await oreq('CreateInput', { sceneName, inputName: name, inputKind: kindFor('media') || 'ffmpeg_source', sceneItemEnabled: true,
+      inputSettings: { is_local_file: false, input: url, looping: !!loop, restart_on_activate: true, close_when_inactive: false } });
+  }
+  if (fit && mk !== 'audio') { setTimeout(async () => { try { const l = (await oreq('_items', { sceneName })).items; const it = l.find((x) => x.name === name); if (it) await layPreset(fit, { scene: sceneName, id: it.id }); } catch {} }, 700); }
+}
+
+// ---- OBS: Layout-Editor (Ziehen, Größe, Einrasten – wie in OBS)
+OB.lay = { on: false, scene: '', items: [], canvas: { w: 1920, h: 1080 }, sel: null, snap: (() => { try { return localStorage.getItem('gf-obs-snap') !== '0'; } catch { return true; } })(), drag: null, busy: false };
+async function layLoad() { if (!OB.lay.on || OB.lay.drag || !obsLive()) return; const sc = ocur(); try { const r = await oreq('_layout', { sceneName: sc }); if (OB.lay.drag) return; OB.lay.scene = sc; OB.lay.items = r.items; OB.lay.canvas = r.canvas; if (OB.lay.sel && !r.items.some((x) => x.id === OB.lay.sel)) OB.lay.sel = null; layDraw(); } catch (e) { toast('Layout: ' + e.message, { err: true }); } }
+function layBox(it) {
+  const t = it.t; if (!t) return null; const bw = t.boundsType && t.boundsType !== 'OBS_BOUNDS_NONE';
+  const w = bw ? t.boundsWidth : t.width, h = bw ? t.boundsHeight : t.height, a = t.alignment ?? 5;
+  let x = t.positionX, y = t.positionY; x -= (a & 1) ? 0 : (a & 2) ? w : w / 2; y -= (a & 4) ? 0 : (a & 8) ? h : h / 2;
+  return { x, y, w, h, rot: t.rotation || 0, bw, a };
+}
+function layHost() { const img = $(OB.S?.studio ? '#obpvw' : '#obshot'); return img ? img.parentElement : null; }
+function layGeo() { const host = layHost(); if (!host) return null; const W = host.clientWidth, H = host.clientHeight, cv = OB.lay.canvas, ar = cv.w / cv.h; let dw = W, dh = W / ar; if (dh > H) { dh = H; dw = H * ar; } return { host, k: dw / cv.w, ox: (W - dw) / 2, oy: (H - dh) / 2 }; }
+function layDraw(guides) {
+  $$('.olay').forEach((x) => x.remove()); $('#olaybar')?.remove();
+  if (!OB.lay.on || view !== 'obs') return; const g = layGeo(); if (!g) return;
+  const ov = document.createElement('div'); ov.className = 'olay'; ov.style.cssText = `left:${g.ox}px;top:${g.oy}px;width:${OB.lay.canvas.w * g.k}px;height:${OB.lay.canvas.h * g.k}px`;
+  ov.innerHTML = OB.lay.items.map((it) => { const b = layBox(it); if (!b) return ''; const sel = it.id === OB.lay.sel;
+    const ox = (b.a & 1) ? '0%' : (b.a & 2) ? '100%' : '50%', oy = (b.a & 4) ? '0%' : (b.a & 8) ? '100%' : '50%';
+    return `<div class="obox${sel ? ' sel' : ''}${it.on ? '' : ' hid'}${it.locked ? ' lk' : ''}" data-lid="${it.id}" style="left:${b.x * g.k}px;top:${b.y * g.k}px;width:${Math.max(4, b.w * g.k)}px;height:${Math.max(4, b.h * g.k)}px;${b.rot ? `transform:rotate(${b.rot}deg);transform-origin:${ox} ${oy}` : ''}"><span>${it.locked ? '🔒 ' : ''}${esc(it.name)}</span>${sel && !it.locked ? ['nw', 'ne', 'sw', 'se'].map((c) => `<i class="oh ${c}" data-h="${c}"></i>`).join('') : ''}</div>`; }).join('')
+    + (guides || []).map((gd) => gd.v != null ? `<b class="oguide v" style="left:${gd.v * g.k}px"></b>` : `<b class="oguide h" style="top:${gd.h * g.k}px"></b>`).join('');
+  g.host.appendChild(ov);
+  const it = OB.lay.items.find((x) => x.id === OB.lay.sel), b = it && layBox(it);
+  const bar = document.createElement('div'); bar.id = 'olaybar'; bar.className = 'olaybar';
+  bar.innerHTML = it ? `<b>${esc(it.name)}</b>${b ? `<small class="muted">${Math.round(b.x)}, ${Math.round(b.y)} · ${Math.round(b.w)}×${Math.round(b.h)}</small>` : ''}
+    <span class="row" style="gap:4px;margin-left:auto">${[['full', '⛶', 'Vollbild'], ['fit', '▣', 'Einpassen (Seitenverhältnis)'], ['center', '◎', 'Mitte'], ['tl', '◰', 'Oben links'], ['tr', '◳', 'Oben rechts'], ['bl', '◱', 'Unten links'], ['br', '◲', 'Unten rechts'], ['reset', '↺', 'Originalgröße']].map(([v, l, t]) => `<button class="btn sm ghost icon" data-act="lay-p" data-v="${v}" title="${t}">${l}</button>`).join('')}
+    <button class="btn sm ghost icon" data-act="lay-z" data-d="1" title="Eine Ebene nach vorne">▲</button><button class="btn sm ghost icon" data-act="lay-z" data-d="-1" title="Eine Ebene nach hinten">▼</button>
+    <button class="btn sm ghost icon" data-act="lay-vis" title="${it.on ? 'Ausblenden' : 'Einblenden'}">${it.on ? '👁' : '🚫'}</button><button class="btn sm ghost icon" data-act="lay-lock" title="${it.locked ? 'Entsperren' : 'Sperren'}">${it.locked ? '🔒' : '🔓'}</button><button class="btn sm ghost" data-act="lay-edit">⚙ Mehr</button></span>`
+    : `<small class="muted">Quelle anklicken · Alt+Klick = Quelle darunter · Name in „Quellen“ anklicken · ziehen = verschieben · Ecken = Größe (Shift = frei) · Pfeiltasten = 1 px (Shift 10 px) · Doppelklick = bearbeiten</small><label class="row" style="gap:8px;margin-left:auto;font-size:12px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="osnap" ${OB.lay.snap ? 'checked' : ''}><span></span></span>Einrasten</label>`;
+  g.host.closest('.card').appendChild(bar);
+  const sn = $('#osnap'); if (sn) sn.onchange = () => { OB.lay.snap = sn.checked; try { localStorage.setItem('gf-obs-snap', sn.checked ? '1' : '0'); } catch {} };
+  ov.onpointerdown = layDown; ov.ondblclick = (e) => { const el = e.target.closest('[data-lid]'); if (el) { const x = OB.lay.items.find((i) => i.id === +el.dataset.lid); if (x) obsEditSource({ ...x, scene: OB.lay.scene }); } };
+}
+let layT = 0;
+function layDown(e) {
+  let el = e.target.closest('[data-lid]'); if (!el) { OB.lay.sel = null; layDraw(); return; }
+  if (e.altKey && !e.target.dataset.h) { // Alt-Klick: die Quelle darunter auswählen
+    const st = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('[data-lid]')).filter((x, i, a) => x && a.indexOf(x) === i);
+    const cur = st.findIndex((x) => +x.dataset.lid === OB.lay.sel); el = st[(cur + 1) % st.length] || el; OB.lay.sel = +el.dataset.lid; layDraw(); return; }
+  const it = OB.lay.items.find((x) => x.id === +el.dataset.lid); if (!it) return;
+  if (OB.lay.sel !== it.id) { OB.lay.sel = it.id; layDraw(); }
+  if (it.locked || !it.t) return;
+  e.preventDefault(); const g = layGeo(), b = layBox(it), h = e.target.dataset.h || null;
+  if (h && b.rot) { toast('Gedrehte Quellen bitte über ⚙ Mehr skalieren.', { err: true }); return; }
+  OB.lay.drag = { it, h, sx: e.clientX, sy: e.clientY, b0: { ...b }, t0: { ...it.t }, k: g.k };
+  const mv = (ev) => layMove(ev), up = (ev) => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); layUp(ev); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+function laySnap(v, size, cvs, thr, out, axis) {
+  if (!OB.lay.snap) return v;
+  const cands = [[0, 0], [cvs / 2, size / 2], [cvs, size]]; // Kante links/oben, Mitte, rechts/unten
+  for (const [line, off] of cands) for (const edge of [0, size / 2, size]) { if (Math.abs(v + edge - line) < thr) { out.push(axis === 'x' ? { v: line } : { h: line }); return line - edge; } }
+  return v;
+}
+function layMove(ev) {
+  const d = OB.lay.drag; if (!d) return; const cv = OB.lay.canvas, dx = (ev.clientX - d.sx) / d.k, dy = (ev.clientY - d.sy) / d.k, thr = 8 / d.k, gd = [];
+  const t = d.it.t, b0 = d.b0; let nb;
+  if (!d.h) { const nx = laySnap(b0.x + dx, b0.w, cv.w, thr, gd, 'x'), ny = laySnap(b0.y + dy, b0.h, cv.h, thr, gd, 'y');
+    nb = { ...b0, x: nx, y: ny }; t.positionX = d.t0.positionX + (nx - b0.x); t.positionY = d.t0.positionY + (ny - b0.y); d.pay = { positionX: t.positionX, positionY: t.positionY }; }
+  else { const ar = b0.w / b0.h, left = d.h.includes('w'), top = d.h.includes('n');
+    let w = Math.max(8, left ? b0.w - dx : b0.w + dx), hh = Math.max(8, top ? b0.h - dy : b0.h + dy);
+    if (!ev.shiftKey) { if (Math.abs(dx) * (b0.h / b0.w) > Math.abs(dy)) hh = w / ar; else w = hh * ar; }
+    let x = left ? b0.x + b0.w - w : b0.x, y = top ? b0.y + b0.h - hh : b0.y;
+    if (OB.lay.snap) { const ex = left ? x : x + w, ey = top ? y : y + hh; for (const line of [0, cv.w / 2, cv.w]) if (Math.abs(ex - line) < thr) { if (left) { x = line; w = b0.x + b0.w - line; } else w = line - x; gd.push({ v: line }); if (!ev.shiftKey) { hh = w / ar; if (top) y = b0.y + b0.h - hh; } break; }
+      for (const line of [0, cv.h / 2, cv.h]) if (ev.shiftKey && Math.abs(ey - line) < thr) { if (top) { y = line; hh = b0.y + b0.h - line; } else hh = line - y; gd.push({ h: line }); break; } }
+    nb = { ...b0, x, y, w, h: hh };
+    const cw = (d.t0.sourceWidth - (d.t0.cropLeft || 0) - (d.t0.cropRight || 0)) || 1, ch = (d.t0.sourceHeight - (d.t0.cropTop || 0) - (d.t0.cropBottom || 0)) || 1;
+    d.pay = { alignment: 5, positionX: x, positionY: y }; t.alignment = 5; t.positionX = x; t.positionY = y;
+    if (b0.bw) { d.pay.boundsWidth = w; d.pay.boundsHeight = hh; t.boundsWidth = w; t.boundsHeight = hh; } else { d.pay.scaleX = w / cw; d.pay.scaleY = hh / ch; t.scaleX = d.pay.scaleX; t.scaleY = d.pay.scaleY; t.width = w; t.height = hh; } }
+  layDraw(gd);
+  const now = Date.now(); if (now - layT > 70 && !OB.lay.busy) { layT = now; laySend(); }
+}
+function laySend() { const d = OB.lay.drag; if (!d?.pay) return Promise.resolve(); OB.lay.busy = true; const pay = d.pay; return oreq('SetSceneItemTransform', { sceneName: OB.lay.scene, sceneItemId: d.it.id, sceneItemTransform: pay }).catch(fail).finally(() => { OB.lay.busy = false; }); }
+async function layUp() { const d = OB.lay.drag; if (!d) return; if (d.pay) await laySend(); OB.lay.drag = null; layDraw(); setTimeout(layLoad, 250); }
+async function layPreset(L, target) {
+  const sc = target?.scene || OB.lay.scene, id = target?.id || OB.lay.sel; if (!id) return;
+  const cv = OB.lay.canvas?.w ? OB.lay.canvas : (OB.S?.canvas || { w: 1920, h: 1080 });
+  let tf = OB.lay.items.find((x) => x.id === id && OB.lay.scene === sc)?.t; if (!tf) tf = (await oreq('GetSceneItemTransform', { sceneName: sc, sceneItemId: id })).sceneItemTransform;
+  const sw = (tf.sourceWidth - (tf.cropLeft || 0) - (tf.cropRight || 0)) || cv.w, sh = (tf.sourceHeight - (tf.cropTop || 0) - (tf.cropBottom || 0)) || cv.h, mg = Math.round(cv.w * 0.02), s4 = (cv.w * 0.25) / sw; let t;
+  if (L === 'full') t = { positionX: 0, positionY: 0, alignment: 5, rotation: 0, boundsType: 'OBS_BOUNDS_STRETCH', boundsAlignment: 0, boundsWidth: cv.w, boundsHeight: cv.h };
+  else if (L === 'fit') t = { positionX: 0, positionY: 0, alignment: 5, rotation: 0, boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsAlignment: 0, boundsWidth: cv.w, boundsHeight: cv.h };
+  else if (L === 'reset') t = { positionX: 0, positionY: 0, alignment: 5, rotation: 0, scaleX: 1, scaleY: 1, boundsType: 'OBS_BOUNDS_NONE' };
+  else if (L === 'center') { const b = layBox({ t: tf }); t = { alignment: 5, positionX: Math.round((cv.w - b.w) / 2), positionY: Math.round((cv.h - b.h) / 2) }; }
+  else { const w = sw * s4, h = sh * s4; t = { boundsType: 'OBS_BOUNDS_NONE', alignment: 5, rotation: 0, scaleX: s4, scaleY: s4, positionX: Math.round(L.endsWith('r') ? cv.w - w - mg : mg), positionY: Math.round(L.startsWith('b') ? cv.h - h - mg : mg) }; }
+  await oreq('SetSceneItemTransform', { sceneName: sc, sceneItemId: id, sceneItemTransform: t }); if (OB.lay.on) layLoad();
+}
+A['lay-toggle'] = () => { OB.lay.on = !OB.lay.on; OB.lay.sel = null; const b = $('#olaybtn'); if (b) { b.classList.toggle('p', OB.lay.on); b.innerHTML = OB.lay.on ? '✓ Fertig' : '✥ Anordnen'; } if (OB.lay.on) { if (!OB.shotOn) { OB.shotOn = true; const so = $('#obshoton'); if (so) so.checked = true; obsPreview(true); } layLoad(); } else layDraw(); };
+A['lay-p'] = (b) => layPreset(b.dataset.v).catch(fail);
+A['lay-z'] = async (b) => { const it = OB.lay.items.find((x) => x.id === OB.lay.sel); if (!it) return; const max = Math.max(...OB.lay.items.map((x) => x.index)); const to = Math.max(0, Math.min(max, it.index + +b.dataset.d)); if (to === it.index) return; try { await oreq('SetSceneItemIndex', { sceneName: OB.lay.scene, sceneItemId: it.id, sceneItemIndex: to }); layLoad(); obsItemsReload(); } catch (e) { fail(e); } };
+A['lay-vis'] = async () => { const it = OB.lay.items.find((x) => x.id === OB.lay.sel); if (!it) return; try { await oreq('SetSceneItemEnabled', { sceneName: OB.lay.scene, sceneItemId: it.id, sceneItemEnabled: !it.on }); it.on = !it.on; layDraw(); } catch (e) { fail(e); } };
+A['lay-lock'] = async () => { const it = OB.lay.items.find((x) => x.id === OB.lay.sel); if (!it) return; try { await oreq('SetSceneItemLocked', { sceneName: OB.lay.scene, sceneItemId: it.id, sceneItemLocked: !it.locked }); it.locked = !it.locked; layDraw(); } catch (e) { fail(e); } };
+A['lay-pick'] = (b) => { if (!OB.lay.on || OB.lay.scene !== b.dataset.sc) return; OB.lay.sel = +b.dataset.id; layDraw(); };
+A['lay-edit'] = () => { const it = OB.lay.items.find((x) => x.id === OB.lay.sel); if (it) obsEditSource({ ...it, scene: OB.lay.scene }); };
+document.addEventListener('keydown', (e) => {
+  if (view !== 'obs' || !OB.lay.on || !OB.lay.sel || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || $('.ov')) return;
+  const it = OB.lay.items.find((x) => x.id === OB.lay.sel); if (!it?.t || it.locked) return;
+  const st = e.shiftKey ? 10 : 1, m = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
+  if (e.key === 'Escape') { OB.lay.sel = null; layDraw(); return; }
+  if (!m) return; e.preventDefault(); e.stopImmediatePropagation();
+  it.t.positionX += m[0]; it.t.positionY += m[1]; layDraw();
+  clearTimeout(OB.lay.nt); OB.lay.nt = setTimeout(() => oreq('SetSceneItemTransform', { sceneName: OB.lay.scene, sceneItemId: it.id, sceneItemTransform: { positionX: it.t.positionX, positionY: it.t.positionY } }).catch(fail), 120);
+}, true);
+addEventListener('resize', () => { if (OB.lay.on) layDraw(); });
+setInterval(() => { if (view === 'obs' && OB.lay.on && !OB.lay.drag && document.visibilityState === 'visible') layLoad(); }, 4000);
 
 // ---- OBS: fester Link (Browser-Quelle in OBS, kein Dock nötig)
 OB.key = null;

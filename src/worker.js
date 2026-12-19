@@ -110,6 +110,8 @@ async function ensureSchema(db) {
   if (!ecols.includes('done')) await db.prepare('ALTER TABLE twitch_events ADD COLUMN done INTEGER NOT NULL DEFAULT 0').run();
   const ccols = (await db.prepare('PRAGMA table_info(clips)').all()).results.map((c) => c.name);
   if (!ccols.includes('stream_id')) await db.prepare('ALTER TABLE clips ADD COLUMN stream_id INTEGER').run();
+  const fcols = (await db.prepare('PRAGMA table_info(files)').all()).results.map((c) => c.name);
+  if (!fcols.includes('pub')) await db.prepare('ALTER TABLE files ADD COLUMN pub TEXT').run();
   schemaReady = true;
 }
 
@@ -615,6 +617,22 @@ async function route(req, env, url, ctx) {
     const features = { clips: !!gcfg.show && !!tw && !tw.error, viewers: !!vcfg.show, coin_name: vcfg.coin_name, coin: { per_min: vcfg.per_min, bonus_follow: vcfg.bonus_follow, bonus_raid: vcfg.bonus_raid, bonus_sub: vcfg.bonus_sub } };
     return json({ features, schedule, socials, team, announcement: announcement.active ? announcement : null, about, news, ranks, giveaway: ga || null, twitch: twitchPub }, 200, { 'Cache-Control': 'public, max-age=30' });
   }
+  // Öffentlicher, geheimer Link für eigene OBS-Medien (Bilder, GIFs, Videos, Sounds)
+  if (seg[0] === 'public' && seg[1] === 'f' && seg[2] && (m === 'GET' || m === 'HEAD')) {
+    const tok = String(seg[2]).replace(/\.[a-z0-9]+$/i, '');
+    if (!/^[a-f0-9]{32,64}$/.test(tok)) throw new HttpError('Nicht gefunden.', 404);
+    const f = await env.DB.prepare('SELECT * FROM files WHERE pub=?').bind(tok).first();
+    if (!f || !/^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp3|ogg|wav|x-wav|webm|aac|mp4))$/.test(f.type || '')) throw new HttpError('Nicht gefunden.', 404);
+    const H = { 'Content-Type': f.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Access-Control-Allow-Origin': '*' };
+    if (m === 'HEAD') return new Response(null, { headers: { ...H, 'Content-Length': String(f.size) } });
+    const rows = (await env.DB.prepare('SELECT data FROM file_chunks WHERE file_id=? ORDER BY idx').bind(f.id).all()).results;
+    const out = new Uint8Array(f.size); let o = 0; for (const r of rows) { const d = new Uint8Array(r.data); out.set(d, o); o += d.length; }
+    const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('Range') || '');
+    if (rg) { let a = rg[1] === '' ? f.size - +rg[2] : +rg[1], b = rg[1] === '' || rg[2] === '' ? f.size - 1 : Math.min(+rg[2], f.size - 1); a = Math.max(0, a);
+      if (a > b || a >= f.size) return new Response(null, { status: 416, headers: { ...H, 'Content-Range': `bytes */${f.size}` } });
+      return new Response(out.slice(a, b + 1), { status: 206, headers: { ...H, 'Content-Range': `bytes ${a}-${b}/${f.size}`, 'Content-Length': String(b - a + 1) } }); }
+    return new Response(out, { headers: { ...H, 'Content-Length': String(f.size) } });
+  }
   if (p === '/api/public/preview.jpg' && m === 'GET') {
     const tw = await twitch(env); if (!tw || tw.error) throw new HttpError('Kein Twitch.', 404);
     return imgProxy(`https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(tw.login)}-1280x720.jpg`, 60);
@@ -1084,6 +1102,15 @@ async function route(req, env, url, ctx) {
     catch (e) { await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id=?').bind(id), env.DB.prepare('DELETE FROM files WHERE id=?').bind(id)]); throw new HttpError('Upload fehlgeschlagen.', 500); }
     await log(env, u.id, 'Datei hochgeladen', name);
     return json({ ok: true, id });
+  }
+  if (seg[0] === 'files' && seg[1] && seg[2] === 'share' && m === 'POST') {
+    await requireUser(req, env, 'admin');
+    const f = await env.DB.prepare('SELECT * FROM files WHERE id=?').bind(+seg[1]).first();
+    if (!f) throw new HttpError('Nicht gefunden.', 404);
+    if (!/^(image|video|audio)\//.test(f.type || '') || /svg/.test(f.type)) throw new HttpError('Nur Bilder, GIFs, Videos und Sounds können in OBS benutzt werden.');
+    let tok = f.pub; if (!tok) { tok = [...crypto.getRandomValues(new Uint8Array(20))].map((x) => x.toString(16).padStart(2, '0')).join(''); await env.DB.prepare('UPDATE files SET pub=? WHERE id=?').bind(tok, f.id).run(); }
+    const ext = (f.name.match(/\.([a-z0-9]{2,5})$/i) || [])[1] || '';
+    return json({ ok: true, url: `${url.origin}/api/public/f/${tok}${ext ? '.' + ext.toLowerCase() : ''}`, type: f.type });
   }
   if (seg[0] === 'files' && seg[1] && m === 'GET') {
     const f = await env.DB.prepare('SELECT * FROM files WHERE id=?').bind(+seg[1]).first();
