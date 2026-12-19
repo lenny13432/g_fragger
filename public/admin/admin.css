@@ -541,3 +541,7 @@ label.f small{font-weight:400;color:var(--muted)}
 .ohk{display:flex;flex-wrap:wrap;gap:6px;max-height:360px;overflow:auto}
 .omx textarea{width:100%;resize:vertical;min-height:54px;border-radius:10px;border:1px solid var(--line);background:#07040e;color:var(--fg);padding:8px 10px;font:inherit}
 #ob-tab{max-height:520px;overflow:auto}
+.osce{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:52px;border-radius:12px;border:1px dashed var(--line2,var(--line));background:var(--bg2);padding:8px 8px 8px 12px;font-weight:700;font-size:14px}
+.osce span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.osce.pgm{border-color:#ff3b5c}
+.oi .btn.icon{font-size:13px}

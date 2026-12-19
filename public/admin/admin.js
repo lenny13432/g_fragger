@@ -1338,7 +1338,7 @@ function vGallery() {
   const ad = isAdmin(), act = `<a class="btn" href="/#clips" target="_blank" rel="noopener">${I.ext}Auf der Website ansehen</a><button class="btn" data-act="gl-ref">Neu laden</button>`;
   if (!GL) return ph('Clip-Galerie', 'Die beliebtesten Twitch-Clips erscheinen automatisch auf der Website.', act) + '<div class="card bd"><span class="spin"></span> Lade Clips von Twitch …</div>';
   const L = (GL.clips || []).filter((c) => GLF === 'all' || (GLF === 'shown' ? !c.hidden : c.hidden)), shown = (GL.clips || []).filter((c) => !c.hidden).length;
-  return ph('Clip-Galerie', 'Die beliebtesten Twitch-Clips der letzten 6 Monate erscheinen automatisch auf der Website (max. 18). Unpassende Clips einfach ausblenden.', act) +
+  return ph('Clip-Galerie', 'Die meistgesehenen Twitch-Clips erscheinen automatisch auf der Website (max. 18). Unpassende Clips einfach ausblenden.', act) +
   `<div class="card bd row" style="justify-content:space-between;margin-bottom:16px"><label class="row" style="gap:12px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="glshow" ${GL.show ? 'checked' : ''} ${ad ? '' : 'disabled'}><span></span></span>Galerie auf der Website zeigen</label><div class="seg">${[['all', 'Alle'], ['shown', `Sichtbar (${Math.min(18, shown)})`], ['hidden', 'Ausgeblendet']].map(([k, l]) => `<button class="${GLF === k ? 'on' : ''}" data-act="gl-f" data-v="${k}">${l}</button>`).join('')}</div></div>
   ${GL.error ? `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Clips konnten nicht geladen werden</b><span>${esc(GL.error)}</span></div></div>` : ''}
   ${L.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px">${L.map((c) => `<div class="card" style="overflow:hidden;${c.hidden ? 'opacity:.5' : ''}"><a href="${esc(c.url)}" target="_blank" rel="noopener" style="display:block;position:relative;aspect-ratio:16/9;background:#000 url('${esc(c.thumb)}') center/cover"><span class="pill" style="position:absolute;right:8px;top:8px;background:#000b">${c.duration}s</span><span class="pill" style="position:absolute;left:8px;top:8px;background:#000b">👁 ${fmtN(c.views)}</span></a><div class="bd" style="display:grid;gap:6px"><b style="font-size:14px;line-height:1.3">${esc(c.title)}</b><small class="muted">✂️ ${esc(c.creator)} · ${ago(c.created_at)}${c.game ? ' · ' + esc(c.game) : ''}</small>${ad ? `<button class="btn sm${c.hidden ? '' : ' ghost'}" data-act="gl-hide" data-id="${esc(c.id)}" data-v="${c.hidden ? 0 : 1}">${c.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden'}</button>` : ''}</div></div>`).join('')}</div>`
@@ -1448,6 +1448,7 @@ function obsActsHtml() {
 }
 function obsScenesHtml() {
   const S = OB.S;
+  if (OB.scEdit) return `<div class="osc">${S.scenes.map((n) => `<div class="osce${n === S.program ? ' pgm' : ''}"><span>${esc(n)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm ghost icon" data-act="obs-scren" data-n="${esc(n)}" title="Umbenennen">✎</button><button class="btn sm ghost icon" data-act="obs-scdel" data-n="${esc(n)}" title="Löschen">🗑</button></span></div>`).join('')}</div><div class="row" style="margin-top:12px"><button class="btn p sm" data-act="obs-scedit">Fertig</button></div>`;
   return `<div class="osc">${S.scenes.map((n, k) => `<button class="${n === S.program ? 'pgm' : ''}${S.studio && n === S.preview ? ' pvw' : ''}" data-act="obs-scene" data-n="${esc(n)}">${n === S.program ? '<i>LIVE</i>' : S.studio && n === S.preview ? '<i class="g">VORSCHAU</i>' : ''}${OB.keys && k < 9 ? `<kbd>${k + 1}</kbd>` : ''}${esc(n)}</button>`).join('') || '<span class="muted">Keine Szenen.</span>'}</div>
     <div class="row" style="margin-top:12px">${S.studio ? `<button class="btn p" data-act="obs-trans">⚡ Übergang${OB.keys ? ' <kbd>Leertaste</kbd>' : ''}</button>` : ''}${S.transitions.length ? `<select id="obtr" style="width:auto">${S.transitions.map((t) => `<option${t === S.transition ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}${S.trDur != null ? `<input id="obtrd" type="number" min="0" max="20000" step="50" value="${S.trDur}" style="width:100px" title="Dauer in ms"><small class="muted">ms</small>` : ''}
       <label class="row" style="gap:8px;margin-left:auto;font-size:13px;font-weight:600;flex-wrap:nowrap" title="1–9 = Szene, Leertaste = Übergang, M = Mikro stumm"><span class="switch"><input type="checkbox" id="obkeys" ${OB.keys ? 'checked' : ''}><span></span></span>Tastenkürzel</label></div>`;
@@ -1458,14 +1459,16 @@ function obsTabHtml() {
   if (t === 'items') {
     const block = (list, label) => `${label ? `<div class="osub">${label}</div>` : ''}${(list || []).map((it) => `<div class="row oi${it.on ? '' : ' off'}${it.child ? ' ch' : ''}"><span class="switch"><input type="checkbox" data-oitem="${it.id}" data-sc="${esc(it.scene)}" ${it.on ? 'checked' : ''}><span></span></span><span class="nm">${it.group ? '📁 ' : ''}${esc(it.name)}</span><small class="muted">${esc(String(it.kind).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small>
       ${it.kind === 'browser_source' ? `<button class="btn sm ghost icon" data-act="obs-refresh" data-n="${esc(it.name)}" title="Browser neu laden">↻</button>` : ''}
+      <button class="btn sm ghost icon" data-act="obs-edit" data-id="${it.id}" data-sc="${esc(it.scene)}" title="Bearbeiten">⚙</button>
       <button class="btn sm ghost icon" data-act="obs-lock" data-id="${it.id}" data-sc="${esc(it.scene)}" data-v="${it.locked ? 0 : 1}" title="${it.locked ? 'Entsperren' : 'Sperren'}">${it.locked ? '🔒' : '🔓'}</button>
       ${it.child ? '' : `<button class="btn sm ghost icon" data-act="obs-move" data-id="${it.id}" data-sc="${esc(it.scene)}" data-d="1" title="Nach oben">▲</button><button class="btn sm ghost icon" data-act="obs-move" data-id="${it.id}" data-sc="${esc(it.scene)}" data-d="-1" title="Nach unten">▼</button>`}</div>`).join('') || '<span class="muted">Keine Quellen.</span>'}`;
-    return S.studio && S.itemsPreview ? block(S.itemsPreview, `Vorschau · ${esc(S.preview)}`) + block(S.items, `Live · ${esc(S.program)}`) : block(S.items, '');
+    const add = `<div class="row" style="justify-content:space-between;margin-bottom:8px"><small class="muted">⚙ = Text, Gerät, Position, Größe & mehr</small><button class="btn sm p" data-act="obs-add">${I.plus}Quelle hinzufügen</button></div>`;
+    return add + (S.studio && S.itemsPreview ? block(S.itemsPreview, `Vorschau · ${esc(S.preview)}`) + block(S.items, `Live · ${esc(S.program)}`) : block(S.items, ''));
   }
-  if (t === 'audio') return `<div class="omixer">${S.inputs.map((i) => `<div class="omx${i.muted ? ' mu' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b class="nm">${esc(i.name)}</b><span class="row" style="gap:6px;flex-wrap:nowrap"><small class="muted" style="font-family:var(--mono)">${i.db <= -99 ? '-∞' : i.db.toFixed(1)} dB</small><button class="btn sm ${i.muted ? 'danger' : 'ghost'}" data-act="obs-mute" data-n="${esc(i.name)}">${i.muted ? '🔇 Stumm' : '🔊'}</button></span></div>
+  if (t === 'audio') return `<div class="omixer">${S.inputs.map((i) => `<div class="omx${i.muted ? ' mu' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b class="nm">${esc(i.name)}</b><span class="row" style="gap:6px;flex-wrap:nowrap"><small class="muted" style="font-family:var(--mono)">${i.db <= -99 ? '-∞' : i.db.toFixed(1)} dB</small><button class="btn sm ${i.muted ? 'danger' : 'ghost'}" data-act="obs-mute" data-n="${esc(i.name)}">${i.muted ? '🔇 Stumm' : '🔊'}</button><button class="btn sm ghost icon" data-act="obs-aud" data-n="${esc(i.name)}" title="Gerät, Versatz, Balance, Spuren">⚙</button></span></div>
     <div class="omtr"><i data-meter="${esc(i.name)}" style="width:${Math.max(0, ((OB.meters[i.name] ?? -60) + 60) / 60 * 100)}%"></i></div>
     <div class="row" style="flex-wrap:nowrap;gap:10px"><input type="range" min="-60" max="0" step="0.5" value="${Math.max(-60, i.db)}" data-ovol="${esc(i.name)}" aria-label="Lautstärke ${esc(i.name)}"><select data-omon="${esc(i.name)}" style="width:auto;height:30px;font-size:12px">${MON.map(([v, l]) => `<option value="${v}"${i.mon === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>`).join('') || '<span class="muted">Keine Audioquellen gefunden.</span>'}</div>`;
-  if (t === 'filter') return S.filters.length ? S.filters.map((s) => `<div class="osub">${s.scene ? '🎬 ' : ''}${esc(s.source)}</div>${s.filters.map((f) => `<label class="row oi${f.on ? '' : ' off'}"><span class="switch"><input type="checkbox" data-ofil="${esc(f.name)}" data-src="${esc(s.source)}" ${f.on ? 'checked' : ''}><span></span></span><span class="nm">${esc(f.name)}</span><small class="muted">${esc(f.kind.replace(/_/g, ' ').replace(/ filter$/, ''))}</small></label>`).join('')}`).join('') : '<span class="muted">Keine Filter in OBS angelegt.</span>';
+  if (t === 'filter') return `<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn sm p" data-act="obs-fadd">${I.plus}Filter hinzufügen</button></div>` + (S.filters.length ? S.filters.map((s) => `<div class="osub">${s.scene ? '🎬 ' : ''}${esc(s.source)}</div>${s.filters.map((f) => `<label class="row oi${f.on ? '' : ' off'}"><span class="switch"><input type="checkbox" data-ofil="${esc(f.name)}" data-src="${esc(s.source)}" ${f.on ? 'checked' : ''}><span></span></span><span class="nm">${esc(f.name)}</span><small class="muted">${esc(f.kind.replace(/_/g, ' ').replace(/ filter( v\d)?$/, ''))}</small><button type="button" class="btn sm ghost icon" data-act="obs-fedit" data-src="${esc(s.source)}" data-f="${esc(f.name)}" title="Einstellen">⚙</button><button type="button" class="btn sm ghost icon" data-act="obs-fdel" data-src="${esc(s.source)}" data-f="${esc(f.name)}" title="Entfernen">🗑</button></label>`).join('')}`).join('') : '<span class="muted">Noch keine Filter.</span>');
   if (t === 'media') {
     const st = { OBS_MEDIA_STATE_PLAYING: '▶ läuft', OBS_MEDIA_STATE_PAUSED: '⏸ pausiert', OBS_MEDIA_STATE_STOPPED: '⏹ gestoppt', OBS_MEDIA_STATE_ENDED: '✓ zu Ende' };
     return `${S.medias.length ? S.medias.map((m) => `<div class="omx"><div class="row" style="justify-content:space-between"><b class="nm">${esc(m.name)}</b><small class="muted">${st[m.mediaState] || ''}${m.mediaDuration ? ` · ${tc(m.mediaCursor)} / ${tc(m.mediaDuration)}` : ''}</small></div>${m.mediaDuration ? `<div class="omtr"><i style="width:${Math.round((m.mediaCursor || 0) / m.mediaDuration * 100)}%;background:var(--v)"></i></div>` : ''}
@@ -1496,7 +1499,7 @@ function obsPaint(part) {
     body.innerHTML = `<div class="mtop" id="ob-top">${obsTopHtml()}</div>
       <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>${S.studio ? 'Vorschau & Programm' : 'Programm'}</h3><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Bild</label></div>
           <div class="${S.studio ? 'obdual' : ''}">${S.studio ? `<div class="obshot pv"><img id="obpvw" ${OB.pvw ? `src="${OB.pvw}"` : ''} alt="Vorschau"><span class="pill" style="color:var(--gr)">VORSCHAU · ${esc(S.preview)}</span></div>` : ''}<div class="obshot"><img id="obshot" ${OB.pgm ? `src="${OB.pgm}"` : ''} alt="Programm"><span class="pill onair"><i></i>${esc(S.program)}</span></div></div></div>
-        <div class="card"><div class="hd"><h3>Szenen</h3><small>${S.scenes.length}</small></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
+        <div class="card"><div class="hd"><h3>Szenen <small class="muted">${S.scenes.length}</small></h3><span class="row" style="gap:6px"><button class="btn sm ghost" data-act="obs-scedit">✎ Bearbeiten</button><button class="btn sm" data-act="obs-scnew">${I.plus}Szene</button></span></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
       <div class="mcol"><div class="card"><div class="hd"><h3>Steuerung</h3></div><div class="bd oacts" id="ob-acts">${obsActsHtml()}</div></div>
         <div class="card"><div class="tabs ctlt" id="ob-tabs">${TABS_O.map(([k, l]) => `<button class="${OB.tab === k ? 'on' : ''}" data-act="obs-tab" data-v="${k}">${l}${k === 'filter' && S.filters.length ? ` <small>${S.filters.reduce((a, x) => a + x.filters.length, 0)}</small>` : ''}</button>`).join('')}</div><div class="bd" id="ob-tab">${obsTabHtml()}</div></div></div></div>`;
     obsWire(); return;
@@ -1562,6 +1565,168 @@ A['obs-text'] = async (b) => { const ta = document.querySelector(`[data-otext="$
 A['obs-hk'] = async (b) => { try { await oreq('TriggerHotkeyByName', { hotkeyName: b.dataset.h }); toast(`⚡ ${hkLabel(b.dataset.h)}`); } catch (e) { fail(e); } };
 A['obs-shot'] = async (b) => { b.disabled = true; try { const d = await oreq('GetSourceScreenshot', { sourceName: OB.S.program, imageFormat: 'png', imageWidth: 1920 }); const a = document.createElement('a'); a.href = d.imageData; a.download = `G_Fragger-${OB.S.program.replace(/[^\w-]+/g, '_')}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`; document.body.appendChild(a); a.click(); a.remove(); toast('📸 Screenshot gespeichert'); } catch (e) { fail(e); } b.disabled = false; };
 
+
+// ---- OBS: Hinzufügen, Bearbeiten, Löschen (alles was man in OBS macht)
+const OBK = {
+  text: [/^text_gdiplus(_v\d)?$/, /^text_ft2_source(_v\d)?$/], browser: [/^browser_source$/], color: [/^color_source(_v\d)?$/], media: [/^ffmpeg_source$/], image: [/^image_source$/],
+  mic: [/^wasapi_input_capture$/, /^coreaudio_input_capture$/, /^pulse_input_capture$/], desk: [/^wasapi_output_capture$/, /^coreaudio_output_capture$/, /^pulse_output_capture$/],
+  cam: [/^dshow_input$/, /^av_capture_input(_v\d)?$/, /^macos-avcapture(-fast)?$/, /^v4l2_input$/], game: [/^game_capture$/], window: [/^window_capture$/, /^xcomposite_input$/], monitor: [/^monitor_capture$/, /^screen_capture$/, /^display_capture$/, /^xshm_input(_v\d)?$/]
+};
+const ADD_TYPES = [['text', '🔤 Text'], ['browser', '🌐 Browser / Website'], ['imageurl', '🖼 Bild oder GIF (Link)'], ['color', '🎨 Farbfläche'], ['media', '🎞 Video / Sound'], ['mic', '🎤 Audio-Eingang (Mikrofon)'], ['desk', '🔊 Audio-Ausgang (Desktop)'],
+  ['cam', '📷 Kamera', 1], ['game', '🎮 Spielaufnahme', 1], ['window', '🪟 Fensteraufnahme', 1], ['monitor', '🖥 Bildschirmaufnahme', 1], ['existing', '♻ Vorhandene Quelle']];
+const DEVPROP = (k) => /input_capture|output_capture/.test(k) ? 'device_id' : k === 'dshow_input' ? 'video_device_id' : /av_capture|avcapture/.test(k) ? 'device' : k === 'v4l2_input' ? 'device_id' : /^(window_capture|game_capture|xcomposite_input)$/.test(k) ? 'window' : /^monitor_capture$/.test(k) ? 'monitor_id' : k === 'display_capture' || k === 'screen_capture' ? 'display' : '';
+const kindFor = (t) => (OB.S?.kinds || []).find((k) => (OBK[t] || []).some((re) => re.test(k))) || '';
+const capOK = () => !!(OB.S?.cap || OB.bridge.state?.cap);
+const hex2abgr = (h) => { const n = parseInt(String(h).replace('#', ''), 16) || 0; const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; return (0xFF000000 + (b << 16) + (g << 8) + r) >>> 0; };
+const abgr2hex = (v) => { if (v == null) return '#ffffff'; const n = Number(v) >>> 0; const r = n & 255, g = (n >> 8) & 255, b = (n >> 16) & 255; return '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join(''); };
+const ocur = () => (OB.S.studio && OB.S.preview ? OB.S.preview : OB.S.program);
+function uniqName(base) { const all = new Set([...(OB.S.allInputs || []).map((x) => x.name), ...OB.S.scenes]); let n = base, k = 2; while (all.has(n)) n = `${base} ${k++}`; return n; }
+
+// Szene anlegen / umbenennen / löschen
+A['obs-scnew'] = () => modal({ title: 'Neue Szene', body: `<label class="f">Name<input id="osn" required maxlength="60" value="${esc(uniqName('Neue Szene'))}"></label>`, ok: 'Anlegen', onOk: async (m) => { await oreq('CreateScene', { sceneName: $('#osn', m).value.trim() }); toast('Szene angelegt'); } });
+A['obs-scedit'] = () => { OB.scEdit = !OB.scEdit; obsPaint('scenes'); };
+A['obs-scren'] = (b) => modal({ title: 'Szene umbenennen', body: `<label class="f">Neuer Name<input id="osn" required maxlength="60" value="${esc(b.dataset.n)}"></label>`, ok: 'Umbenennen', onOk: async (m) => { await oreq('SetSceneName', { sceneName: b.dataset.n, newSceneName: $('#osn', m).value.trim() }); } });
+A['obs-scdel'] = async (b) => { if (b.dataset.n === OB.S.program) return toast('Die Live-Szene kann nicht gelöscht werden. Erst auf eine andere wechseln.', { err: true });
+  if (!(await confirmDlg(`Szene „${b.dataset.n}“ löschen?`, 'Die Szene verschwindet in OBS. Quellen, die nur in dieser Szene sind, bleiben als Quellen erhalten.', 'Löschen'))) return; try { await oreq('RemoveScene', { sceneName: b.dataset.n }); } catch (e) { fail(e); } };
+
+// Quelle hinzufügen
+A['obs-add'] = () => {
+  const cur = ocur(), cap = capOK();
+  const opts = ADD_TYPES.filter(([t]) => t === 'existing' || t === 'imageurl' || kindFor(t)).map(([t, l, c]) => `<option value="${t}" ${c && !cap ? 'disabled' : ''}>${l}${c && !cap ? ' (nicht freigegeben)' : ''}</option>`).join('');
+  const m = modal({ title: 'Quelle hinzufügen', wide: true, body: `<div class="g2"><label class="f">Art<select id="oat">${opts}</select></label><label class="f">In Szene<select id="oas">${OB.S.scenes.map((s) => `<option${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label></div><div id="oaf" style="display:grid;gap:12px;margin-top:12px"></div>
+    ${cap ? '' : '<small class="muted" style="display:block;margin-top:10px">Kamera, Spiel-, Fenster- und Bildschirmaufnahme kann G_Fragger im Dock („Aufnahme-Quellen erlauben“) oder beim festen Link freigeben.</small>'}`, ok: 'Hinzufügen',
+    onOk: async (m) => {
+      const t = $('#oat', m).value, sceneName = $('#oas', m).value, v = (id) => $('#' + id, m)?.value ?? '';
+      if (t === 'existing') { await oreq('CreateSceneItem', { sceneName, sourceName: v('oaex'), sceneItemEnabled: true }); toast('Quelle eingefügt'); return; }
+      const name = v('oan').trim() || uniqName('Quelle'); let kind = kindFor(t === 'imageurl' ? 'browser' : t), st = {};
+      if (t === 'text') st = /gdiplus/.test(kind) ? { text: v('oatx'), font: { face: 'Arial', size: +v('oasz') || 72, style: 'Bold' }, color: hex2abgr(v('oacl')) } : { text: v('oatx'), font: { face: 'Sans Serif', size: +v('oasz') || 72 }, color1: hex2abgr(v('oacl')), color2: hex2abgr(v('oacl')) };
+      else if (t === 'browser') st = { url: v('oau'), width: +v('oaw') || 1920, height: +v('oah') || 1080 };
+      else if (t === 'imageurl') st = { url: v('oau'), width: +v('oaw') || 800, height: +v('oah') || 600, css: 'body{background:transparent;margin:0;overflow:hidden} img{width:100vw;height:100vh;object-fit:contain}' };
+      else if (t === 'color') st = { color: hex2abgr(v('oacl')), width: +v('oaw') || 1920, height: +v('oah') || 1080 };
+      else if (t === 'media') st = /^https?:/i.test(v('oau')) ? { is_local_file: false, input: v('oau'), looping: $('#oalp', m).checked, restart_on_activate: true } : { is_local_file: true, local_file: v('oau'), looping: $('#oalp', m).checked, restart_on_activate: true };
+      else if (t === 'game') st = { capture_mode: 'any_fullscreen' };
+      if (!kind) throw new Error('Diese Quellenart gibt es in seinem OBS nicht.');
+      await oreq('CreateInput', { sceneName, inputName: name, inputKind: kind, inputSettings: st, sceneItemEnabled: true });
+      toast(`➕ ${name} hinzugefügt`);
+      if (DEVPROP(kind)) setTimeout(() => obsEditSource({ name, kind, scene: sceneName }), 800);
+    } });
+  const f = () => { const t = $('#oat', m).value, box = $('#oaf', m), def = { text: 'Text', browser: 'Browser', imageurl: 'Bild', color: 'Farbe', media: 'Video', mic: 'Mikrofon', desk: 'Desktop-Audio', cam: 'Kamera', game: 'Spielaufnahme', window: 'Fensteraufnahme', monitor: 'Bildschirmaufnahme' }[t];
+    const nm = t === 'existing' ? '' : `<label class="f">Name<input id="oan" maxlength="60" value="${esc(uniqName(def || 'Quelle'))}"></label>`;
+    box.innerHTML = nm + ({
+      text: `<label class="f">Text<textarea id="oatx" rows="2">Bin gleich zurück!</textarea></label><div class="g2"><label class="f">Schriftgröße<input id="oasz" type="number" value="72" min="8" max="500"></label><label class="f">Farbe<input id="oacl" type="color" value="#ffffff"></label></div>`,
+      browser: `<label class="f">URL<input id="oau" type="url" placeholder="https://…" required></label><div class="g2"><label class="f">Breite<input id="oaw" type="number" value="1920"></label><label class="f">Höhe<input id="oah" type="number" value="1080"></label></div>`,
+      imageurl: `<label class="f">Link zum Bild/GIF<input id="oau" type="url" placeholder="https://…/bild.png" required></label><div class="g2"><label class="f">Breite<input id="oaw" type="number" value="800"></label><label class="f">Höhe<input id="oah" type="number" value="600"></label></div><small class="muted">Wird als Browser-Quelle angelegt – funktioniert mit jedem Bild-Link, auch GIFs.</small>`,
+      color: `<div class="g2"><label class="f">Farbe<input id="oacl" type="color" value="#8b3dff"></label><span></span><label class="f">Breite<input id="oaw" type="number" value="1920"></label><label class="f">Höhe<input id="oah" type="number" value="1080"></label></div>`,
+      media: `<label class="f">Link oder Dateipfad auf seinem PC<input id="oau" required placeholder="https://…/video.mp4 oder C:\\Videos\\intro.mp4"></label><label class="row" style="gap:10px;font-weight:600"><input type="checkbox" id="oalp" style="width:auto">In Schleife abspielen</label>`,
+      existing: `<label class="f">Quelle<select id="oaex">${(OB.S.allInputs || []).filter((i) => cap || !/capture|dshow|avcapture|v4l2|xshm|pipewire/.test(i.kind)).map((i) => `<option>${esc(i.name)}</option>`).join('')}</select></label><small class="muted">Fügt eine Quelle, die es schon gibt, zusätzlich in diese Szene ein (gleiche Einstellungen).</small>`
+    }[t] || '<small class="muted">Nach dem Hinzufügen kannst du direkt das Gerät/Fenster auswählen.</small>');
+  };
+  $('#oat', m).onchange = f; f();
+};
+
+// Quelle bearbeiten
+A['obs-edit'] = (b) => { const it = [...(OB.S.items || []), ...(OB.S.itemsPreview || [])].find((x) => x.id === +b.dataset.id && x.scene === b.dataset.sc); if (it) obsEditSource(it); };
+async function obsEditSource(it) {
+  const S = OB.S, isInput = !/^(scene|group)$/.test(it.kind);
+  let st = {}, devs = null, tf = null, itemId = it.id;
+  try {
+    if (!itemId) { const l = (await oreq('_items', { sceneName: it.scene })).items; itemId = l.find((x) => x.name === it.name)?.id; }
+    const [a, d, t] = await Promise.all([isInput ? oreq('GetInputSettings', { inputName: it.name }).catch(() => ({ inputSettings: {} })) : null, isInput && DEVPROP(it.kind) ? oreq('GetInputPropertiesListPropertyItems', { inputName: it.name, propertyName: DEVPROP(it.kind) }).catch(() => null) : null, itemId ? oreq('GetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId }).catch(() => null) : null]);
+    st = a?.inputSettings || {}; devs = d?.propertyItems || null; tf = t?.sceneItemTransform || null;
+  } catch (e) { return fail(e); }
+  const k = it.kind, P = DEVPROP(k);
+  let sets = '';
+  if (/^text_/.test(k)) sets = `<label class="f">Text<textarea id="oe-tx" rows="3">${esc(st.text || '')}</textarea></label><div class="g2"><label class="f">Schriftgröße<input id="oe-sz" type="number" value="${st.font?.size || 72}" min="8" max="500"></label><label class="f">Farbe<input id="oe-cl" type="color" value="${abgr2hex(st.color ?? st.color1)}"></label></div>`;
+  else if (k === 'browser_source') sets = `<label class="f">URL <small>${st.url === '••• verborgen •••' ? 'aus Sicherheitsgründen verborgen – leer lassen = bleibt gleich' : ''}</small><input id="oe-url" type="url" value="${st.url === '••• verborgen •••' ? '' : esc(st.url || '')}" placeholder="https://…"></label><div class="g2"><label class="f">Breite<input id="oe-w" type="number" value="${st.width || 800}"></label><label class="f">Höhe<input id="oe-h" type="number" value="${st.height || 600}"></label></div>`;
+  else if (/^color_source/.test(k)) sets = `<div class="g2"><label class="f">Farbe<input id="oe-cl" type="color" value="${abgr2hex(st.color)}"></label><span></span><label class="f">Breite<input id="oe-w" type="number" value="${st.width || 1920}"></label><label class="f">Höhe<input id="oe-h" type="number" value="${st.height || 1080}"></label></div>`;
+  else if (k === 'ffmpeg_source') sets = `<label class="f">Link oder Dateipfad<input id="oe-med" value="${esc(st.is_local_file === false ? st.input || '' : st.local_file || '')}"></label><label class="row" style="gap:10px;font-weight:600"><input type="checkbox" id="oe-lp" style="width:auto" ${st.looping ? 'checked' : ''}>In Schleife</label>`;
+  else if (k === 'image_source') sets = `<label class="f">Dateipfad auf seinem PC<input id="oe-file" value="${esc(st.file || '')}"></label>`;
+  if (P && devs) sets += `<label class="f">${/window/.test(P) ? 'Fenster' : /monitor|display/.test(P) ? 'Bildschirm' : 'Gerät'}<select id="oe-dev">${devs.map((d) => `<option value="${esc(d.itemValue)}"${String(d.itemValue) === String(st[P] ?? '') ? ' selected' : ''} ${d.itemEnabled === false ? 'disabled' : ''}>${esc(d.itemName || d.itemValue || 'Standard')}</option>`).join('')}</select></label>`;
+  if (k === 'game_capture') sets += `<label class="f">Modus<select id="oe-gm">${[['any_fullscreen', 'Jede Vollbildanwendung'], ['window', 'Bestimmtes Fenster'], ['hotkey', 'Per Hotkey']].map(([v, l]) => `<option value="${v}"${(st.capture_mode || 'any_fullscreen') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  const cv = S.canvas || { w: 1920, h: 1080 };
+  const tfh = tf ? `<div class="osub">Position & Größe</div><div class="row" style="gap:6px">${[['full', '⛶ Vollbild'], ['center', '◎ Mitte'], ['tl', '◰ Oben links'], ['tr', '◳ Oben rechts'], ['bl', '◱ Unten links'], ['br', '◲ Unten rechts'], ['reset', '↺ Original']].map(([v, l]) => `<button type="button" class="btn sm ghost" data-lay="${v}">${l}</button>`).join('')}</div>
+    <div class="g2" style="grid-template-columns:repeat(4,minmax(0,1fr))"><label class="f">X<input id="oe-x" type="number" value="${Math.round(tf.positionX)}"></label><label class="f">Y<input id="oe-y" type="number" value="${Math.round(tf.positionY)}"></label><label class="f">Größe %<input id="oe-sc" type="number" value="${Math.round((tf.scaleX || 1) * 100)}" min="1" max="1000"></label><label class="f">Drehung °<input id="oe-r" type="number" value="${Math.round(tf.rotation || 0)}" min="-360" max="360"></label></div>
+    <small class="muted">Leinwand ${cv.w}×${cv.h} · Quelle ${Math.round(tf.sourceWidth)}×${Math.round(tf.sourceHeight)}</small>` : '';
+  const adv = isInput ? `<details><summary class="muted" style="cursor:pointer">Erweitert: alle Einstellungen (JSON)</summary><textarea id="oe-json" rows="8" style="width:100%;font-family:var(--mono);font-size:12px;margin-top:8px">${esc(JSON.stringify(st, null, 2))}</textarea><small class="muted">Für Profis: Hier kannst du jede Einstellung ändern, die OBS für diese Quelle kennt.</small></details>` : '';
+  const m = modal({ title: `${it.name} bearbeiten`, wide: true, body: `<label class="f">Name<input id="oe-n" maxlength="60" value="${esc(it.name)}"></label>${sets ? `<div class="osub">Einstellungen</div>${sets}` : ''}${tfh}${adv}
+    <div class="osub">Aktionen</div><div class="row" style="gap:6px">${itemId ? `<button type="button" class="btn sm" data-oa="dup">⧉ Duplizieren</button><button type="button" class="btn sm" data-oa="rm">Aus Szene entfernen</button>` : ''}${isInput ? '<button type="button" class="btn sm danger" data-oa="del">🗑 Komplett löschen</button>' : ''}${k === 'browser_source' ? '<button type="button" class="btn sm" data-oa="ref">↻ Neu laden</button>' : ''}</div>`, ok: 'Speichern',
+    onOk: async (m) => {
+      const v = (id) => $('#' + id, m), ns = {}; let jsonSet = null;
+      if (/^text_/.test(k)) { ns.text = v('oe-tx').value; ns.font = { ...(st.font || {}), size: +v('oe-sz').value || 72 }; if (/gdiplus/.test(k)) ns.color = hex2abgr(v('oe-cl').value); else { ns.color1 = ns.color2 = hex2abgr(v('oe-cl').value); } }
+      if (k === 'browser_source') { if (v('oe-url').value.trim()) ns.url = v('oe-url').value.trim(); ns.width = +v('oe-w').value; ns.height = +v('oe-h').value; }
+      if (/^color_source/.test(k)) { ns.color = hex2abgr(v('oe-cl').value); ns.width = +v('oe-w').value; ns.height = +v('oe-h').value; }
+      if (k === 'ffmpeg_source') { const x = v('oe-med').value.trim(); Object.assign(ns, /^https?:/i.test(x) ? { is_local_file: false, input: x } : { is_local_file: true, local_file: x }); ns.looping = v('oe-lp').checked; }
+      if (k === 'image_source') ns.file = v('oe-file').value;
+      if (v('oe-dev')) ns[P] = v('oe-dev').value;
+      if (v('oe-gm')) { ns.capture_mode = v('oe-gm').value; if (ns.capture_mode === 'window' && v('oe-dev')) ns.window = v('oe-dev').value; }
+      if (v('oe-json')) { try { const j = JSON.parse(v('oe-json').value); if (JSON.stringify(j) !== JSON.stringify(st)) jsonSet = j; } catch { throw new Error('Das JSON ist ungültig.'); } }
+      if (isInput && (Object.keys(ns).length || jsonSet)) await oreq('SetInputSettings', { inputName: it.name, inputSettings: { ...(jsonSet || {}), ...ns } });
+      if (tf && itemId) { const sc = (+v('oe-sc').value || 100) / 100; const nt = { positionX: +v('oe-x').value, positionY: +v('oe-y').value, rotation: +v('oe-r').value };
+        if (Math.abs(sc - (tf.scaleX || 1)) > 0.001) Object.assign(nt, { scaleX: sc, scaleY: sc, boundsType: 'OBS_BOUNDS_NONE' });
+        if (nt.positionX !== Math.round(tf.positionX) || nt.positionY !== Math.round(tf.positionY) || nt.rotation !== Math.round(tf.rotation || 0) || nt.scaleX) await oreq('SetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId, sceneItemTransform: nt }); }
+      const nn = v('oe-n').value.trim(); if (nn && nn !== it.name) await oreq(isInput ? 'SetInputName' : 'SetSceneName', isInput ? { inputName: it.name, newInputName: nn } : { sceneName: it.name, newSceneName: nn });
+      toast('Gespeichert ✓'); obsItemsReload();
+    } });
+  // Schnell-Layouts
+  m.querySelectorAll('[data-lay]').forEach((b) => b.onclick = async () => {
+    const sw = tf.sourceWidth || cv.w, sh = tf.sourceHeight || cv.h, mg = Math.round(cv.w * 0.02), s4 = (cv.w * 0.25) / sw, L = b.dataset.lay; let t;
+    if (L === 'full') t = { positionX: 0, positionY: 0, alignment: 5, rotation: 0, boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsAlignment: 0, boundsWidth: cv.w, boundsHeight: cv.h };
+    else if (L === 'reset') t = { positionX: 0, positionY: 0, alignment: 5, rotation: 0, scaleX: 1, scaleY: 1, boundsType: 'OBS_BOUNDS_NONE', cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0 };
+    else if (L === 'center') { const s = tf.scaleX || 1; t = { boundsType: 'OBS_BOUNDS_NONE', alignment: 5, rotation: 0, positionX: Math.round((cv.w - sw * s) / 2), positionY: Math.round((cv.h - sh * s) / 2) }; }
+    else { const w = sw * s4, h = sh * s4; t = { boundsType: 'OBS_BOUNDS_NONE', alignment: 5, rotation: 0, scaleX: s4, scaleY: s4, positionX: Math.round(L.endsWith('r') ? cv.w - w - mg : mg), positionY: Math.round(L.startsWith('b') ? cv.h - h - mg : mg) }; }
+    try { await oreq('SetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId, sceneItemTransform: t }); const n = await oreq('GetSceneItemTransform', { sceneName: it.scene, sceneItemId: itemId }); tf = n.sceneItemTransform; $('#oe-x', m).value = Math.round(tf.positionX); $('#oe-y', m).value = Math.round(tf.positionY); $('#oe-sc', m).value = Math.round((tf.scaleX || 1) * 100); $('#oe-r', m).value = Math.round(tf.rotation || 0); toast('Layout gesetzt'); } catch (e) { fail(e); }
+  });
+  m.querySelectorAll('[data-oa]').forEach((b) => b.onclick = async () => {
+    const a = b.dataset.oa;
+    try {
+      if (a === 'dup') { await oreq('DuplicateSceneItem', { sceneName: it.scene, sceneItemId: itemId }); toast('Dupliziert'); }
+      if (a === 'ref') { await oreq('PressInputPropertiesButton', { inputName: it.name, propertyName: 'refreshnocache' }); toast('Neu geladen'); return; }
+      if (a === 'rm') { if (!(await confirmDlg(`„${it.name}“ aus der Szene entfernen?`, 'Die Quelle selbst bleibt erhalten und kann wieder eingefügt werden.', 'Entfernen'))) return; await oreq('RemoveSceneItem', { sceneName: it.scene, sceneItemId: itemId }); toast('Entfernt'); }
+      if (a === 'del') { if (!(await confirmDlg(`„${it.name}“ komplett löschen?`, 'Die Quelle verschwindet aus ALLEN Szenen in OBS. Das lässt sich nicht rückgängig machen.', 'Löschen'))) return; await oreq('RemoveInput', { inputName: it.name }); toast('Gelöscht'); }
+      closeLayer(); obsItemsReload();
+    } catch (e) { fail(e); }
+  });
+}
+
+// Audio: Gerät, Versatz, Balance, Spuren
+A['obs-aud'] = async (b) => {
+  const i = OB.S.inputs.find((x) => x.name === b.dataset.n); if (!i) return; const P = DEVPROP(i.kind);
+  let st = {}, devs = null, off = 0, bal = 0.5, tr = null;
+  try { const [a, d, o, ba, t] = await Promise.all([oreq('GetInputSettings', { inputName: i.name }).catch(() => ({})), P ? oreq('GetInputPropertiesListPropertyItems', { inputName: i.name, propertyName: P }).catch(() => null) : null, oreq('GetInputAudioSyncOffset', { inputName: i.name }).catch(() => ({})), oreq('GetInputAudioBalance', { inputName: i.name }).catch(() => ({})), oreq('GetInputAudioTracks', { inputName: i.name }).catch(() => null)]);
+    st = a.inputSettings || {}; devs = d?.propertyItems || null; off = o.inputAudioSyncOffset || 0; bal = ba.inputAudioBalance ?? 0.5; tr = t?.inputAudioTracks || null; } catch (e) { return fail(e); }
+  modal({ title: `${i.name} – Audio`, body: `${devs ? `<label class="f">Gerät<select id="oad">${devs.map((d) => `<option value="${esc(d.itemValue)}"${String(d.itemValue) === String(st[P] ?? '') ? ' selected' : ''}>${esc(d.itemName || 'Standard')}</option>`).join('')}</select></label>` : ''}
+    <div class="g2"><label class="f">Versatz (ms) <small>gegen Lippensync-Probleme</small><input id="oao" type="number" value="${off}" min="-950" max="20000" step="10"></label><label class="f">Balance <small>L ↔ R</small><input id="oab" type="range" min="0" max="1" step="0.05" value="${bal}"></label></div>
+    ${tr ? `<div class="f">Audiospuren<div class="row" style="gap:12px">${Object.keys(tr).map((k) => `<label class="row" style="gap:6px;font-weight:600"><input type="checkbox" data-tr="${k}" ${tr[k] ? 'checked' : ''} style="width:auto">${k}</label>`).join('')}</div></div>` : ''}`, ok: 'Speichern',
+    onOk: async (m) => { const jobs = [];
+      if ($('#oad', m) && $('#oad', m).value !== String(st[P] ?? '')) jobs.push(oreq('SetInputSettings', { inputName: i.name, inputSettings: { [P]: $('#oad', m).value } }));
+      if (+$('#oao', m).value !== off) jobs.push(oreq('SetInputAudioSyncOffset', { inputName: i.name, inputAudioSyncOffset: +$('#oao', m).value }));
+      if (+$('#oab', m).value !== bal) jobs.push(oreq('SetInputAudioBalance', { inputName: i.name, inputAudioBalance: +$('#oab', m).value }));
+      if (tr) { const nt = {}; m.querySelectorAll('[data-tr]').forEach((c) => nt[c.dataset.tr] = c.checked); if (JSON.stringify(nt) !== JSON.stringify(tr)) jobs.push(oreq('SetInputAudioTracks', { inputName: i.name, inputAudioTracks: nt })); }
+      await Promise.all(jobs); toast(jobs.length ? 'Audio gespeichert ✓' : 'Nichts geändert'); } });
+};
+
+// Filter hinzufügen / einstellen / löschen
+const FILTERS = [['noise_suppress_filter_v2', 'Rauschunterdrückung', 'a'], ['noise_gate_filter', 'Noise Gate', 'a'], ['compressor_filter', 'Kompressor', 'a'], ['limiter_filter', 'Limiter', 'a'], ['gain_filter', 'Verstärkung', 'a'], ['expander_filter', 'Expander', 'a'], ['basic_eq_filter', '3-Band-Equalizer', 'a'],
+  ['color_filter_v2', 'Farbkorrektur', 'v'], ['chroma_key_filter_v2', 'Chroma Key (Greenscreen)', 'v'], ['color_key_filter_v2', 'Farbschlüssel', 'v'], ['crop_filter', 'Zuschneiden', 'v'], ['sharpness_filter_v2', 'Schärfen', 'v'], ['scroll_filter', 'Scrollen', 'v'], ['clut_filter', 'LUT anwenden', 'v'], ['mask_filter_v2', 'Bildmaske', 'v'], ['luma_key_filter_v2', 'Luma Key', 'v'], ['gpu_delay', 'Rendering-Verzögerung', 'v'], ['async_delay_filter', 'Video-Verzögerung (asynchron)', 'v']];
+A['obs-fadd'] = () => {
+  const srcs = [...(OB.S.allInputs || []).map((x) => x.name), ...OB.S.scenes];
+  modal({ title: 'Filter hinzufügen', body: `<label class="f">Quelle oder Szene<select id="ofs">${srcs.map((s) => `<option>${esc(s)}</option>`).join('')}</select></label><label class="f">Filter<select id="ofk"><optgroup label="Audio">${FILTERS.filter((f) => f[2] === 'a').map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</optgroup><optgroup label="Video">${FILTERS.filter((f) => f[2] === 'v').map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</optgroup></select></label><label class="f">Name<input id="ofn" maxlength="60" placeholder="z. B. Rauschunterdrückung"></label>`, ok: 'Hinzufügen',
+    onOk: async (m) => { const k = $('#ofk', m).value, n = $('#ofn', m).value.trim() || FILTERS.find((f) => f[0] === k)[1]; await oreq('CreateSourceFilter', { sourceName: $('#ofs', m).value, filterName: n, filterKind: k, filterSettings: {} }); toast(`Filter „${n}“ hinzugefügt`); } });
+};
+A['obs-fdel'] = async (b) => { if (!(await confirmDlg(`Filter „${b.dataset.f}“ entfernen?`, `Der Filter wird von „${b.dataset.src}“ gelöscht.`, 'Entfernen'))) return; try { await oreq('RemoveSourceFilter', { sourceName: b.dataset.src, filterName: b.dataset.f }); } catch (e) { fail(e); } };
+A['obs-fedit'] = async (b) => {
+  let f; try { f = await oreq('GetSourceFilter', { sourceName: b.dataset.src, filterName: b.dataset.f }); } catch (e) { return fail(e); }
+  const s = f.filterSettings || {}, k = f.filterKind;
+  const quick = k === 'gain_filter' ? `<label class="f">Verstärkung (dB)<input id="ofq" type="range" min="-30" max="30" step="0.5" value="${s.db ?? 0}"></label>`
+    : k === 'noise_gate_filter' ? `<div class="g2"><label class="f">Schließen unter (dB)<input id="ofq1" type="number" value="${s.close_threshold ?? -32}"></label><label class="f">Öffnen über (dB)<input id="ofq2" type="number" value="${s.open_threshold ?? -26}"></label></div>`
+    : k === 'compressor_filter' ? `<div class="g2"><label class="f">Verhältnis<input id="ofq1" type="number" step="0.5" value="${s.ratio ?? 10}"></label><label class="f">Schwelle (dB)<input id="ofq2" type="number" value="${s.threshold ?? -18}"></label></div>`
+    : k === 'noise_suppress_filter_v2' ? `<label class="f">Methode<select id="ofq"><option value="speex"${s.method === 'speex' ? ' selected' : ''}>Speex (wenig CPU)</option><option value="rnnoise"${(s.method || 'rnnoise') === 'rnnoise' ? ' selected' : ''}>RNNoise (besser)</option><option value="nvafx_denoiser"${s.method === 'nvafx_denoiser' ? ' selected' : ''}>NVIDIA Rauschentfernung</option></select></label>` : '';
+  modal({ title: `Filter „${b.dataset.f}“`, wide: true, body: `${quick}<details ${quick ? '' : 'open'}><summary class="muted" style="cursor:pointer">Alle Einstellungen (JSON)</summary><textarea id="ofj" rows="8" style="width:100%;font-family:var(--mono);font-size:12px;margin-top:8px">${esc(JSON.stringify(s, null, 2))}</textarea></details>`, ok: 'Speichern',
+    onOk: async (m) => { let ns; try { ns = JSON.parse($('#ofj', m).value); } catch { throw new Error('Das JSON ist ungültig.'); }
+      if (k === 'gain_filter') ns.db = +$('#ofq', m).value; if (k === 'noise_gate_filter') { ns.close_threshold = +$('#ofq1', m).value; ns.open_threshold = +$('#ofq2', m).value; } if (k === 'compressor_filter') { ns.ratio = +$('#ofq1', m).value; ns.threshold = +$('#ofq2', m).value; } if (k === 'noise_suppress_filter_v2') ns.method = $('#ofq', m).value;
+      await oreq('SetSourceFilterSettings', { sourceName: b.dataset.src, filterName: b.dataset.f, filterSettings: ns, overlay: false }); toast('Filter gespeichert ✓'); } });
+};
+
 // ---- OBS: fester Link (Browser-Quelle in OBS, kein Dock nötig)
 OB.key = null;
 async function obsKeyLoad() { try { OB.key = await api('/obs/key'); } catch { OB.key = null; } const c = $('#obkey'); if (c) c.innerHTML = obsKeyHtml(); obsPaint(); }
@@ -1576,9 +1741,10 @@ function obsKeyHtml() {
   </div></div>`;
 }
 A['obk-new'] = () => modal({ title: 'Festen OBS-Link erzeugen', body: `<p class="muted" style="margin:0 0 12px">Trag hier das Passwort aus OBS (Werkzeuge → WebSocket-Servereinstellungen) ein. Es wird <b>nur in den Link</b> geschrieben und nie an den Server geschickt.${OB.key?.exists ? ' <b>Der alte Link hört sofort auf zu funktionieren.</b>' : ''}</p>
-  <label class="f">OBS-WebSocket-Passwort<input id="okpw" type="password" autocomplete="off"></label><label class="f">Port<input id="okport" type="number" value="4455" min="1" max="65535"></label>`, ok: 'Erzeugen',
+  <label class="f">OBS-WebSocket-Passwort<input id="okpw" type="password" autocomplete="off"></label><label class="f">Port<input id="okport" type="number" value="4455" min="1" max="65535"></label>
+  <label class="row" style="gap:10px;font-weight:600;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="okcap" style="width:auto;margin-top:3px"><span>Aufnahme-Quellen erlauben<br><small class="muted" style="font-weight:500">Team darf Bildschirm-, Fenster-, Spiel- und Kameraquellen anlegen/ändern. Nur anhaken, wenn G_Fragger einverstanden ist.</small></span></label>`, ok: 'Erzeugen',
   onOk: async (m) => { const pw = $('#okpw', m).value, port = +$('#okport', m).value || 4455; const r = await api('/obs/key', { method: 'POST' });
-    const h = new URLSearchParams({ key: r.key, hidden: '1' }); if (pw) h.set('pw', pw); if (port !== 4455) h.set('port', String(port));
+    const h = new URLSearchParams({ key: r.key, hidden: '1' }); if (pw) h.set('pw', pw); if ($('#okcap', m).checked) h.set('cap', '1'); if (port !== 4455) h.set('port', String(port));
     const link = `${location.origin}/admin/obs#${h.toString()}`; await obsKeyLoad();
     setTimeout(() => modal({ title: 'Dein fester OBS-Link', body: `<div class="cta-bc" style="margin-bottom:14px">${I.shield}<div><b>Wie ein Schlüssel behandeln</b><span>Wer den Link hat, kann OBS mit dem Panel verbinden. Nicht teilen, nicht im Stream zeigen. Er wird nur jetzt angezeigt.</span></div></div>
       <div class="row" style="flex-wrap:nowrap;gap:8px"><input id="oklink" readonly value="${esc(link)}" style="font-family:var(--mono);font-size:12px"><button type="button" class="btn p" id="okcopy">${I.copy}Kopieren</button></div>

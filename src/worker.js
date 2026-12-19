@@ -533,8 +533,8 @@ let clipCache = null;
 async function topClips(env, force = false) {
   if (!force && clipCache && Date.now() - clipCache.t < 600000) return clipCache.d;
   const tw = await twitch(env); if (!tw || tw.error) return [];
-  const since = new Date(Date.now() - 180 * 864e5).toISOString();
-  const j = await helixApp(env, `clips?broadcaster_id=${tw.user_id}&first=40&started_at=${since}`);
+  // Ohne Zeitraum liefert Twitch die meistgesehenen Clips aller Zeiten (mit started_at allein nur 1 Woche!)
+  const j = await helixApp(env, `clips?broadcaster_id=${tw.user_id}&first=100`);
   const games = {};
   const d = (j.data || []).map((c) => ({ id: c.id, title: c.title, views: c.view_count, duration: Math.round(c.duration || 0), creator: c.creator_name, created_at: c.created_at, game_id: c.game_id, thumb: c.thumbnail_url, url: c.url }));
   const gids = [...new Set(d.map((c) => c.game_id).filter(Boolean))].slice(0, 20);
@@ -978,7 +978,7 @@ async function route(req, env, url, ctx) {
     if (what === 'clips' && m === 'GET') {
       const sess = await env.DB.prepare('SELECT started_at FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
       const since = sess?.started_at || new Date(Date.now() - 24 * 3600e3).toISOString();
-      const j = await helixApp(env, `clips?broadcaster_id=${B}&first=40&started_at=${encodeURIComponent(since)}`);
+      const j = await helixApp(env, `clips?broadcaster_id=${B}&first=100&started_at=${encodeURIComponent(since)}&ended_at=${encodeURIComponent(new Date().toISOString())}`);
       const have = new Set((await env.DB.prepare("SELECT vod_url FROM clips WHERE vod_url LIKE 'https://clips.twitch.tv/%'").all()).results.map((r) => r.vod_url));
       return json({ since, clips: (j.data || []).sort((a, b2) => new Date(b2.created_at) - new Date(a.created_at)).map((c) => ({ id: c.id, url: c.url, title: c.title, creator: c.creator_name, views: c.view_count, created_at: c.created_at, duration: c.duration, thumb: c.thumbnail_url, inQueue: have.has('https://clips.twitch.tv/' + c.id) })) });
     }
