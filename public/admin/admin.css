@@ -353,3 +353,29 @@ label.f small{font-weight:400;color:var(--muted)}
 .conf{position:fixed;width:9px;height:13px;z-index:95;pointer-events:none;animation:cf 1.4s cubic-bezier(.2,.6,.4,1) forwards}
 @keyframes cf{to{transform:translate(var(--dx),var(--dy)) rotate(var(--r));opacity:0}}
 .boot{min-height:100vh;display:grid;place-items:center}
+
+/* ---------- Erweiterungen ---------- */
+.vods{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:1px;background:var(--line)}
+.vod{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 16px;background:var(--card)}
+.vod .th{position:relative;display:block;aspect-ratio:16/9;border-radius:8px;background:#0b0716 center/cover;border:1px solid var(--line)}
+.vod .th span{position:absolute;right:4px;bottom:4px;font:600 10.5px var(--mono);background:#000c;color:#fff;padding:1px 5px;border-radius:4px}
+.vod b{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vod small{display:block;font-size:12px}
+.drop{display:grid;justify-items:center;gap:6px;padding:30px 20px;border:2px dashed var(--line2);background:var(--panel);cursor:pointer;text-align:center;transition:border-color .2s,background .2s}
+.drop svg{width:30px;height:30px;color:var(--v2)}
+.drop:hover,.drop.over{border-color:var(--v);background:#1a1233}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:14px}
+.fc{overflow:hidden;display:grid}
+.fc .fp{display:grid;place-items:center;aspect-ratio:16/10;background:repeating-conic-gradient(#1a1330 0 25%,#140e26 0 50%) 0 0/20px 20px;border-bottom:1px solid var(--line);overflow:hidden}
+.fc .fp img{width:100%;height:100%;object-fit:contain}
+.fc .fp span{display:grid;justify-items:center;gap:6px;color:var(--v2)}
+.fc .fp span svg{width:30px;height:30px}
+.fc .fp em{font:700 11px var(--mono);font-style:normal;color:var(--muted)}
+.fc .fi{padding:10px 12px 8px;min-width:0}
+.fc .fi b{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc .fi small{font-size:12px}
+.cms{display:grid;gap:8px;max-height:280px;overflow-y:auto}
+.cm{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px;background:var(--bg2);border:1px solid var(--line)}
+.cm p{margin:2px 0 0;white-space:pre-wrap;word-break:break-word;font-size:13.5px;color:var(--fg2)}
+@media (max-width:900px){#clipform{grid-template-columns:1fr 1fr!important}#clipform>*{grid-column:auto!important}#clipform>label:first-child,#clipform>label:last-child{grid-column:1/-1!important}}
+.row>svg,.row>.row>svg{width:22px;height:22px;flex:none;color:var(--v2)}

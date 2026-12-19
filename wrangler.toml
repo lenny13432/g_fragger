@@ -14,5 +14,9 @@ binding = "DB"
 database_name = "gfragger"
 database_id = "dc48d9ab-a11f-4af9-a275-7aee6637fa81"
 
+# Wochenbericht nach Discord: jeden Montag 07:00 UTC (= 08:00 Uhr Winterzeit)
+[triggers]
+crons = ["0 7 * * 1"]
+
 [observability]
 enabled = true

@@ -96,7 +96,7 @@ section{position:relative;padding-block:120px}
 <header class="nav" id="nav"><div class="wrap">
   <a class="logo" href="#top"><img src="/img/logo.png" alt=""><span>G_Fragger</span></a>
   <nav class="menu" id="menu" aria-label="Hauptmenü">
-    <a href="#about" data-s="about">Über mich</a><a href="#games" data-s="games">Games</a><a href="#live" data-s="live">Live</a><a href="#plan" data-s="plan">Streamplan</a><a href="#team" data-s="team">Team</a><a href="#socials" data-s="socials">Socials</a>
+    <a href="#about" data-s="about">Über mich</a><a href="#games" data-s="games">Games</a><a href="#live" data-s="live">Live</a><a href="#plan" data-s="plan">Streamplan</a><a href="#news" data-s="news" id="navnews" hidden>News</a><a href="#team" data-s="team">Team</a><a href="#kontakt" data-s="kontakt">Kontakt</a>
   </nav>
   <a class="status" id="status" href="https://www.twitch.tv/g_fragger" target="_blank" rel="noopener"><i></i><span id="stxt">Offline</span></a>
   <a class="btn btn-p mag" href="https://www.twitch.tv/g_fragger" target="_blank" rel="noopener" style="padding:12px 18px">Folgen</a>
@@ -210,6 +210,9 @@ section{position:relative;padding-block:120px}
 .game .go{display:inline-flex;align-items:center;gap:10px;font:800 15px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#fff;margin-top:6px}
 .game .go i{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--c);color:#07040e;font-style:normal;transition:transform .3s}
 .game:hover .go i{transform:translateX(6px) rotate(-45deg)}
+.game .row2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.game .rk{display:inline-flex;align-items:center;gap:8px;font:800 13px var(--body);letter-spacing:.04em;padding:6px 13px;border-radius:99px;background:#07040ecc;border:1px solid color-mix(in srgb,var(--c) 60%,transparent);color:#fff;backdrop-filter:blur(6px)}
+.game .rk::before{content:"🏆"}
 .game .no{position:absolute;top:24px;right:30px;font:400 90px/1 var(--brush);color:#ffffff14}
 .r6 .art{background:url(/img/r6.jpg) left center/cover;filter:saturate(1.15) brightness(.9)}
 .r6 .art::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(60deg,#8b3dff0d 0 2px,transparent 2px 14px)}
@@ -229,7 +232,7 @@ section{position:relative;padding-block:120px}
   <div class="games">
     <a class="game r6 rv tilt" style="--c:#b77bff" href="https://www.twitch.tv/g_fragger/videos?filter=archives&amp;category=460630" target="_blank" rel="noopener">
       <div class="art"></div><span class="no">01</span>
-      <div class="in"><span class="k">Taktik-Shooter</span><h3>Rainbow Six Siege</h3><p>Clutches, Breaches und Ranked-Grind – jede Runde zählt.</p><span class="go"><i>→</i>Alle R6-Streams</span></div>
+      <div class="in"><div class="row2"><span class="k">Taktik-Shooter</span><span class="rk" data-game="Rainbow Six Siege" hidden></span></div><h3>Rainbow Six Siege</h3><p>Clutches, Breaches und Ranked-Grind – jede Runde zählt.</p><span class="go"><i>→</i>Alle R6-Streams</span></div>
     </a>
     <a class="game fc rv tilt" style="--d:.12s" href="https://www.twitch.tv/g_fragger/videos?filter=archives&amp;category=123184772" target="_blank" rel="noopener">
       <div class="art"><div class="grass"></div><div class="lights"></div>
@@ -241,7 +244,7 @@ section{position:relative;padding-block:120px}
           <circle class="ball" r="8"><animateMotion dur="3.2s" repeatCount="indefinite" path="M140 260 Q300 60 540 190" keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".4 0 .6 1"/></circle>
         </svg></div>
       <span class="no">02</span>
-      <div class="in"><span class="k">Fußball</span><h3>EA Sports FC 27</h3><p>Ultimate Team, Division Rivals und die eine Last-Minute-Bude.</p><span class="go"><i>→</i>Alle FC-Streams</span></div>
+      <div class="in"><div class="row2"><span class="k">Fußball</span><span class="rk" data-game="EA Sports FC 27" hidden></span></div><h3>EA Sports FC 27</h3><p>Ultimate Team, Division Rivals und die eine Last-Minute-Bude.</p><span class="go"><i>→</i>Alle FC-Streams</span></div>
     </a>
   </div>
 </div></section>
@@ -313,6 +316,60 @@ section{position:relative;padding-block:120px}
   <div class="week" id="week"></div>
 </div></section>
 
+<!-- NEWS -->
+<style>
+.news{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:18px}
+.nw{position:relative;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px;display:grid;gap:12px;align-content:start;transition:transform .3s,border-color .3s}
+.nw:hover{transform:translateY(-6px);border-color:var(--v2)}
+.nw.pin{border-color:#8b3dff88;background:linear-gradient(165deg,#2a0f5c,var(--card) 70%)}
+.nw .dt{font:500 12px var(--mono);letter-spacing:.14em;color:var(--v2);text-transform:uppercase}
+.nw h3{font-size:28px;font-weight:900}
+.nw p{margin:0;color:#d8cdf2;white-space:pre-wrap}
+.nw .more{background:none;border:0;color:var(--v2);font:700 14px var(--body);padding:0;cursor:pointer;justify-self:start}
+.nw.clamp p{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+</style>
+<section id="news" hidden><div class="wrap">
+  <div class="sh"><div><span class="eyebrow rv">Neuigkeiten</span><h2 class="rv" style="--d:.08s"><span class="brush">Was gibt's Neues?</span>News</h2></div><p class="rv" style="--d:.16s">Events, Updates und alles rund um den Kanal.</p></div>
+  <div class="news" id="newsgrid"></div>
+</div></section>
+
+<!-- GIVEAWAY -->
+<style>
+.gw{position:relative;overflow:hidden;border-radius:32px;border:1px solid #ffb02066;background:radial-gradient(600px 300px at 85% 0%,#ffb02022,transparent 70%),linear-gradient(140deg,#2a1450,#120a24 60%);display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:40px;padding:50px;isolation:isolate}
+@media (max-width:860px){.gw{grid-template-columns:1fr;padding:30px 22px;gap:26px}}
+.gw::before{content:"🎁";position:absolute;right:-30px;top:-40px;font-size:220px;opacity:.08;transform:rotate(14deg);z-index:-1}
+.gw .k{display:inline-flex;gap:8px;align-items:center;font:800 12px var(--body);letter-spacing:.16em;text-transform:uppercase;color:#ffcf6b;padding:6px 13px;border-radius:99px;background:#ffb0201a;border:1px solid #ffb02055}
+.gw h2{font-size:clamp(40px,5.6vw,72px);font-weight:900;margin:16px 0 10px}
+.gw .prize{font:400 clamp(22px,2.6vw,30px) var(--brush);color:#ffcf6b;text-shadow:0 0 20px #ffb02066}
+.gw p{color:#ddd2f6;margin:14px 0 0}
+.gw .meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.gw .meta span{padding:8px 14px;border-radius:12px;background:#07040e99;border:1px solid var(--line);font-weight:600;font-size:15px}
+.gwf{display:grid;gap:12px;align-content:center}
+.inp{width:100%;height:54px;padding:0 18px;border-radius:14px;border:1px solid #ffffff26;background:#07040ecc;color:#fff;font:500 17px var(--body)}
+.inp:focus{outline:0;border-color:var(--v2);box-shadow:0 0 0 4px #8b3dff33}
+textarea.inp{height:auto;min-height:150px;padding:14px 18px;resize:vertical}
+select.inp{appearance:none}
+.msg{padding:12px 16px;border-radius:12px;font-weight:600}
+.msg.ok{background:#3be8a01a;border:1px solid #3be8a066;color:#9ff5cd}
+.msg.err{background:#ff5d6c1a;border:1px solid #ff5d6c66;color:#ffb3bb}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.winner{padding:24px;border-radius:20px;background:#ffb0201a;border:1px solid #ffb02066;text-align:center}
+.winner b{display:block;font:900 clamp(32px,5vw,52px)/1.1 var(--heavy);color:#ffcf6b;margin-top:6px}
+</style>
+<section id="giveaway" hidden style="padding-top:40px"><div class="wrap">
+  <div class="gw rv">
+    <div><span class="k">🎁 Giveaway läuft</span><h2 id="gwt"></h2><div class="prize" id="gwp"></div><p id="gwx"></p><div class="meta"><span id="gwe"></span><span id="gwn"></span></div></div>
+    <form class="gwf" id="gwf" novalidate>
+      <div id="gwwin" class="winner" hidden><span class="eyebrow" style="justify-content:center">Gewinner</span><b id="gwwn"></b></div>
+      <div id="gwform"><label for="gwname" style="font-weight:700;display:block;margin-bottom:8px">Dein Twitch-Name</label><input class="inp" id="gwname" maxlength="25" placeholder="z. B. clutchking_42" autocomplete="nickname" required>
+      <div class="hp" aria-hidden="true"><input id="gwhp" tabindex="-1" autocomplete="off"></div>
+      <button class="btn btn-p mag" style="width:100%;justify-content:center;margin-top:12px;font-size:17px;padding:18px">Jetzt mitmachen</button>
+      <small style="display:block;color:var(--muted);margin-top:10px">Ein Eintrag pro Twitch-Name. Der Gewinner wird per Zufall gezogen und im Stream bekanntgegeben.</small></div>
+      <div id="gwmsg" class="msg" hidden></div>
+    </form>
+  </div>
+</div></section>
+
 <!-- TEAM -->
 <style>
 .team{display:flex;flex-wrap:wrap;justify-content:center;gap:24px}
@@ -348,6 +405,37 @@ section{position:relative;padding-block:120px}
   <div class="socs" id="socgrid"></div>
 </div></section>
 
+<!-- KONTAKT -->
+<style>
+.ct{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:50px;align-items:start}
+@media (max-width:900px){.ct{grid-template-columns:1fr;gap:30px}}
+.ct ul{list-style:none;padding:0;margin:26px 0 0;display:grid;gap:14px}
+.ct li{display:flex;gap:14px;align-items:flex-start;color:#d8cdf2}
+.ct li i{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#8b3dff22;color:var(--v2);font-style:normal;font-size:20px}
+.ct li b{display:block;color:#fff}
+.ctf{background:var(--card);border:1px solid var(--line);border-radius:28px;padding:30px;display:grid;gap:14px}
+.ctf .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:560px){.ctf .two{grid-template-columns:1fr}.ctf{padding:22px}}
+.ctf label{display:grid;gap:8px;font-weight:700;font-size:15px}
+</style>
+<section id="kontakt"><div class="wrap ct">
+  <div>
+    <span class="eyebrow rv">Kontakt</span>
+    <h2 class="rv" style="--d:.08s;font-size:clamp(44px,6.6vw,88px);font-weight:900;margin-top:14px"><span class="brush" style="display:block;font-size:.46em;margin-bottom:8px">Lass uns reden</span>Kontakt</h2>
+    <p class="rv" style="--d:.16s;color:var(--muted);font-size:18px;margin:20px 0 0">Kooperation, Sponsoring oder einfach eine Idee? Schreib uns – die Nachricht landet direkt beim Team.</p>
+    <ul class="rv" style="--d:.2s"><li><i>🤝</i><span><b>Kooperationen & Sponsoring</b>Marken, Events, Produktplatzierungen</span></li><li><i>🎮</i><span><b>Collabs</b>Gemeinsame Streams mit anderen Creatorn</span></li><li><i>💬</i><span><b>Alles andere</b>Fragen, Feedback, Ideen für den Stream</span></li></ul>
+  </div>
+  <form class="ctf rv" id="ctf" style="--d:.1s" novalidate>
+    <div class="two"><label>Name<input class="inp" id="cname" maxlength="80" required autocomplete="name"></label><label>E-Mail<input class="inp" id="cmail" type="email" maxlength="160" required autocomplete="email"></label></div>
+    <label>Worum geht's?<select class="inp" id="ckind"><option>Kooperation</option><option>Sponsoring</option><option>Collab</option><option>Sonstiges</option></select></label>
+    <label>Nachricht<textarea class="inp" id="cmsg" maxlength="3000" required placeholder="Erzähl kurz, worum es geht …"></textarea></label>
+    <div class="hp" aria-hidden="true"><input id="chp" tabindex="-1" autocomplete="off"></div>
+    <small style="color:var(--muted)">Mit dem Absenden werden deine Angaben gespeichert, damit wir antworten können. Mehr in der <a href="/datenschutz.html">Datenschutzerklärung</a>.</small>
+    <button class="btn btn-p mag" style="justify-content:center;font-size:17px;padding:18px">Nachricht senden</button>
+    <div id="cres" class="msg" hidden></div>
+  </form>
+</div></section>
+
 <!-- CTA + FOOTER -->
 <style>
 .cta{padding:0;overflow:hidden;isolation:isolate;margin-top:40px}
@@ -372,7 +460,7 @@ footer .bot a{color:var(--muted)}
 </div></section>
 <footer><div class="wrap">
   <div><a href="#top"><img src="/img/wordmark.png" alt="G_Fragger" style="width:min(300px,80%)"></a><p style="color:var(--muted);max-width:36ch;margin:12px 0 0">Stream · Gaming · Community. Rainbow Six Siege und EA Sports FC 27 live auf Twitch.</p></div>
-  <div><h4>Seite</h4><ul><li><a href="#about">Über mich</a></li><li><a href="#games">Games</a></li><li><a href="#plan">Streamplan</a></li><li><a href="#team">Team</a></li></ul></div>
+  <div><h4>Seite</h4><ul><li><a href="#about">Über mich</a></li><li><a href="#games">Games</a></li><li><a href="#plan">Streamplan</a></li><li><a href="#team">Team</a></li><li><a href="#kontakt">Kontakt</a></li></ul></div>
   <div><h4>Rechtliches</h4><ul><li><a href="/impressum.html">Impressum</a></li><li><a href="/datenschutz.html">Datenschutz</a></li><li><a href="/admin/">Team-Panel</a></li></ul></div>
   <div class="bot"><span>© <span id="yr">2026</span> G_Fragger</span><span>Kein offizielles Angebot von Twitch, Ubisoft oder EA.</span></div>
 </div></footer>
@@ -421,7 +509,7 @@ addEventListener("scroll",onScroll,{passive:true});onScroll();
 $("burger").addEventListener("click",()=>{const o=nav.classList.toggle("open");$("burger").setAttribute("aria-expanded",o)});
 $("menu").addEventListener("click",e=>{if(e.target.closest("a"))nav.classList.remove("open")});
 const so=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting)document.querySelectorAll(".menu a").forEach(a=>a.classList.toggle("on",a.dataset.s===en.target.id))}),{rootMargin:"-45% 0px -50% 0px"});
-["about","games","live","plan","team","socials"].forEach(id=>so.observe($(id)));
+["about","games","live","plan","news","team","kontakt"].forEach(id=>so.observe($(id)));
 
 /* Reveal + Zähler */
 const ro=new IntersectionObserver(es=>es.forEach(en=>{if(!en.isIntersecting)return;en.target.classList.add("in");if(en.target.classList.contains("game"))en.target.classList.add("rvin");ro.unobserve(en.target)}),{threshold:.15});
@@ -455,12 +543,14 @@ $("playbtn").addEventListener("click",()=>{
 });
 
 /* Streamplan + Countdown */
-function nextStream(){const now=new Date();
+function nextStream(noLive){const now=new Date();
   for(let k=0;k<8;k++){const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+k),i=(d.getDay()+6)%7,e=DATA.schedule.find(x=>x.day===i);if(!e||!e.time)continue;
     const [h,m]=e.time.split(":").map(Number),st=new Date(d.getFullYear(),d.getMonth(),d.getDate(),h,m||0);
-    if(now>=st&&now-st<3*36e5)return{live:true,st,i,e};if(st>now)return{st,i,e}}return null}
+    if(!noLive&&now>=st&&now-st<3*36e5)return{live:true,st,i,e};if(st>now)return{st,i,e}}return null}
 function setU(id,v){const el=$(id),x=pad(v);if(el.textContent!==x){el.textContent=x;el.dataset.t=x}}
-function tick(){const n=nextStream(),zero=()=>["d","h","m","s"].forEach(k=>setU("cd-"+k,0));
+function tick(){const tw=DATA.twitch,zero=()=>["d","h","m","s"].forEach(k=>setU("cd-"+k,0));
+  if(tw&&tw.live){$("status").classList.add("live");$("stxt").textContent="Live";$("nxl").textContent="Gerade live auf Twitch";$("nxt").textContent=tw.viewers?`${tw.viewers} Zuschauer`:"JETZT LIVE";$("nxg").textContent=tw.game||"";$("cdeye").textContent="Läuft gerade";$("cdbrush").textContent="Schnell rein!";$("cdsub").textContent=`${tw.game?tw.game+" · ":""}${tw.title||"Jetzt live auf Twitch"}`;zero();return}
+  const n=nextStream(tw?true:false);
   if(!n){$("nxt").textContent="Bald";$("nxg").textContent="";$("cdsub").textContent="Neue Streamzeiten folgen.";zero();return}
   const g=n.e.game?" · "+n.e.game:"";
   if(n.live){$("status").classList.add("live");$("stxt").textContent="Laut Plan live";$("nxl").textContent="Laut Streamplan";$("nxt").textContent="JETZT LIVE";$("nxg").textContent=n.e.game||"";$("cdeye").textContent="Läuft gerade";$("cdbrush").textContent="Schnell rein!";$("cdsub").textContent=`Laut Plan seit ${n.e.time} Uhr live${g}.`;zero();return}
@@ -482,9 +572,28 @@ function renderSocials(){$("socgrid").innerHTML=Object.keys(META).map((k,i)=>{co
 function renderAnn(){const a=DATA.announcement;let closed=false;try{closed=sessionStorage.getItem("gf-ann")===a?.text}catch(e){}
   if(a&&a.text&&!closed){$("anntxt").textContent=a.text;$("ann").hidden=false}else $("ann").hidden=true}
 $("annx").addEventListener("click",()=>{$("ann").hidden=true;try{sessionStorage.setItem("gf-ann",DATA.announcement?.text||"")}catch(e){}});
-function renderAll(){renderWeek();renderTeam();renderSocials();renderAnn();if(DATA.about?.text)$("abouttxt").textContent=DATA.about.text;tick()}
+function renderNews(){const L=DATA.news||[];$("news").hidden=!L.length;$("navnews").hidden=!L.length;
+  $("newsgrid").innerHTML=L.map((n,i)=>`<article class="nw rv${n.pinned?" pin":""}${n.text.length>320?" clamp":""}" style="--d:${i*.06}s"><span class="dt">${n.pinned?"📌 ":""}${esc(new Date(n.created_at).toLocaleDateString("de-DE",{day:"2-digit",month:"long",year:"numeric"}))}</span><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p>${n.text.length>320?'<button class="more" type="button">Weiterlesen →</button>':""}</article>`).join("");watch()}
+$("newsgrid").addEventListener("click",e=>{const b=e.target.closest(".more");if(!b)return;const a=b.closest(".nw");a.classList.remove("clamp");b.remove()});
+function renderRanks(){document.querySelectorAll(".rk").forEach(el=>{const r=(DATA.ranks||[]).find(x=>x.game===el.dataset.game);el.hidden=!r;if(r)el.textContent=r.rank+(r.points!=null&&el.dataset.game.startsWith("Rainbow")?` · ${Number(r.points).toLocaleString("de-DE")} MMR`:"")})}
+function renderGw(){const g=DATA.giveaway;$("giveaway").hidden=!g;if(!g)return;
+  $("gwt").textContent=g.title;$("gwp").textContent=g.prize?"Preis: "+g.prize:"";$("gwx").textContent=g.text||"";$("gwx").hidden=!g.text;
+  $("gwe").textContent=`👥 ${g.entries||0} Teilnehmer`;$("gwn").textContent=g.ends?`⏰ bis ${new Date(g.ends+"T12:00").toLocaleDateString("de-DE",{day:"2-digit",month:"long"})}`:"⏰ läuft";
+  const over=g.ends&&g.ends<new Date().toISOString().slice(0,10);
+  $("gwwin").hidden=!g.winner;$("gwwn").textContent=g.winner?"🏆 "+g.winner:"";$("gwform").hidden=!!g.winner||over;
+  if(over&&!g.winner){$("gwmsg").hidden=false;$("gwmsg").className="msg";$("gwmsg").textContent="Die Teilnahme ist beendet – der Gewinner wird bald gezogen."}}
+async function postJSON(url,body){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","X-GF":"1"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Das hat nicht geklappt. Bitte später nochmal.");return d}
+$("gwf").addEventListener("submit",async e=>{e.preventDefault();const b=$("gwf").querySelector(".btn"),m=$("gwmsg");b.disabled=true;
+  try{await postJSON("/api/public/giveaway",{name:$("gwname").value.trim(),website:$("gwhp").value});m.className="msg ok";m.textContent="Du bist dabei! Viel Glück 🍀";m.hidden=false;$("gwform").hidden=true;if(DATA.giveaway){DATA.giveaway.entries=(DATA.giveaway.entries||0)+1;$("gwe").textContent=`👥 ${DATA.giveaway.entries} Teilnehmer`}}
+  catch(er){m.className="msg err";m.textContent=er.message;m.hidden=false}b.disabled=false});
+$("ctf").addEventListener("submit",async e=>{e.preventDefault();const f=$("ctf"),b=f.querySelector(".btn"),m=$("cres");m.hidden=true;
+  const body={name:$("cname").value.trim(),email:$("cmail").value.trim(),kind:$("ckind").value,message:$("cmsg").value.trim(),website:$("chp").value};
+  if(body.name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)||body.message.length<10){m.className="msg err";m.textContent="Bitte Name, gültige E-Mail und eine Nachricht (mind. 10 Zeichen) angeben.";m.hidden=false;return}
+  b.disabled=true;try{await postJSON("/api/public/contact",body);f.reset();m.className="msg ok";m.textContent="Danke! Deine Nachricht ist angekommen – wir melden uns.";m.hidden=false}catch(er){m.className="msg err";m.textContent=er.message;m.hidden=false}b.disabled=false});
+function renderAll(){renderWeek();renderTeam();renderSocials();renderAnn();renderNews();renderRanks();renderGw();if(DATA.about?.text)$("abouttxt").textContent=DATA.about.text;tick()}
 renderAll();setInterval(tick,1000);
-fetch("/api/public").then(r=>r.ok?r.json():null).then(d=>{if(!d)return;DATA={...DATA,...d,schedule:d.schedule||DATA.schedule,team:d.team?.length?d.team:DATA.team,socials:{...d.socials,twitch:d.socials?.twitch||"https://www.twitch.tv/g_fragger"}};renderAll()}).catch(()=>{});
+let lastPub="";const loadPublic=()=>fetch("/api/public").then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const j=JSON.stringify(d);if(j===lastPub)return;lastPub=j;DATA={...DATA,...d,schedule:d.schedule||DATA.schedule,team:d.team?.length?d.team:DATA.team,socials:{...d.socials,twitch:d.socials?.twitch||"https://www.twitch.tv/g_fragger"}};renderAll()}).catch(()=>{});
+loadPublic();setInterval(()=>{if(document.visibilityState==="visible")loadPublic()},60000);
 
 /* Funken */
 const cv=$("sparks"),cx=cv.getContext("2d");let W=0,H=0,P=[];

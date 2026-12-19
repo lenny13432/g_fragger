@@ -166,8 +166,13 @@ function showAuth(msg) {
   $('#lu').focus();
   $('#lf').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#lf .btn'); b.disabled = true; $('#lerr').hidden = true;
-    try { await api('/login', { method: 'POST', body: { name: $('#lu').value, password: $('#lp').value } }); lastJSON = ''; $('#root').innerHTML = '<div class="boot"><span class="spin"></span></div>'; await load(); }
-    catch (er) { $('#lerr').textContent = er.message; $('#lerr').hidden = false; b.disabled = false; $('#lp').value = ''; $('#lp').focus(); }
+    try {
+      const body = { name: $('#lu').value, password: $('#lp').value }; if ($('#lc')) body.code = $('#lc').value;
+      const r = await api('/login', { method: 'POST', body });
+      if (r.need2fa) { if (!$('#lc')) $('#lp').closest('label').insertAdjacentHTML('afterend', '<label class="f">2FA-Code <small>aus deiner Authenticator-App</small><input id="lc" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="123 456" style="font:700 20px var(--mono);letter-spacing:.2em;text-align:center"></label>'); $('#lc').focus(); b.disabled = false; return; }
+      lastJSON = ''; $('#root').innerHTML = '<div class="boot"><span class="spin"></span></div>'; await load();
+    }
+    catch (er) { $('#lerr').textContent = er.message; $('#lerr').hidden = false; b.disabled = false; if ($('#lc')) { $('#lc').value = ''; $('#lc').focus(); } else { $('#lp').value = ''; $('#lp').focus(); } }
   };
 }
 function showSetup(keySet) {
@@ -189,11 +194,14 @@ function showSetup(keySet) {
 
 // ------------------------------------------------------------------ Shell
 const NAV = [
-  ['Übersicht', [['dash', 'Dashboard']]],
-  ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
-  ['Analyse & Tools', [['kpi', 'Kennzahlen'], ['tpl', 'Hashtags & Vorlagen']]],
-  ['Verwaltung', [['web', 'Website', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
+  ['Übersicht', [['dash', 'Dashboard'], ['report', 'Wochenbericht']]],
+  ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
+  ['Stream', [['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
+  ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen']]],
+  ['Business & Tools', [['deals', 'Sponsoren & Deals'], ['kpi', 'Kennzahlen'], ['files', 'Dateien'], ['tpl', 'Hashtags & Vorlagen']]],
+  ['Verwaltung', [['web', 'Website', 'admin'], ['integ', 'Integrationen', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
 ];
+const allowed = (x) => !x[2] || (x[2] === 'admin' ? isAdmin() : isOwner());
 const TITLES = Object.fromEntries(NAV.flatMap((g) => g[1]).map((x) => [x[0], x[1]]));
 function renderShell() {
   $('#root').innerHTML = `<div class="app" id="app">
@@ -215,21 +223,22 @@ function renderShell() {
   const h = location.hash.slice(1); if (TITLES[h]) view = h;
 }
 function renderNav() {
-  const cnt = { board: S.posts.filter((p) => p.status !== 'live').length, ideas: S.ideas.length, camps: S.campaigns.length, tpl: S.templates.length };
+  const cnt = { board: S.posts.filter((p) => p.status !== 'live').length, ideas: S.ideas.length, camps: S.campaigns.length, tpl: S.templates.length, clips: S.clips.filter((c) => c.status !== 'fertig').length, news: S.news.length, gw: S.giveaways.filter((g) => g.active).length, files: S.files.length, deals: S.deals.filter((d) => ['anfrage', 'verhandlung', 'aktiv'].includes(d.status)).length };
+  const hot = { req: S.requests.filter((r) => r.status === 'neu').length };
   const mine = S.posts.filter((p) => p.assignee_id === me().id && p.status !== 'live').length;
-  $('#nav').innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter((x) => !x[2] || isAdmin()).map(([k, l]) => `<button class="nv${view === k ? ' on' : ''}" data-nav="${k}">${I[k]}${l}${k === 'dash' && mine ? `<span class="ct hot" title="Dir zugewiesen">${mine}</span>` : cnt[k] != null ? `<span class="ct">${cnt[k]}</span>` : ''}</button>`).join('')).join('');
+  $('#nav').innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter(allowed).map(([k, l]) => `<button class="nv${view === k ? ' on' : ''}" data-nav="${k}">${I[k]}${l}${k === 'dash' && mine ? `<span class="ct hot" title="Dir zugewiesen">${mine}</span>` : hot[k] ? `<span class="ct hot">${hot[k]}</span>` : cnt[k] != null ? `<span class="ct">${cnt[k]}</span>` : ''}</button>`).join('')).join('');
   const u = me();
   $('#mebtn').innerHTML = `${ava(u.id, 'lg')}<div style="min-width:0"><b>${esc(u.display)}</b><small>${esc(u.title || u.roleLabel)}</small></div>${I.dots}`;
   $('#crumb').textContent = TITLES[view];
 }
-function go(v) { if (v === 'web' && !isAdmin()) v = 'dash'; view = v; history.replaceState(null, '', '#' + v); $('#app')?.classList.remove('nav-open'); $('.scrim')?.remove(); render(); scrollTo(0, 0); }
+function go(v) { if (['web', 'integ'].includes(v) && !isAdmin()) v = 'dash'; view = v; history.replaceState(null, '', '#' + v); $('#app')?.classList.remove('nav-open'); $('.scrim')?.remove(); render(); scrollTo(0, 0); }
 async function logout() { try { await api('/logout', { method: 'POST' }); } catch {} S = null; lastJSON = ''; showAuth(); }
 
 // ------------------------------------------------------------------ Render
 function render() {
   if (!S || !$('#content')) return;
   renderNav();
-  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct }[view] || vDash;
+  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg }[view] || vDash;
   const keepFocus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   $('#content').innerHTML = fn();
@@ -274,6 +283,10 @@ function vDash() {
   const ideas = S.ideas.slice().sort((a, b) => b.votes.length - a.votes.length).slice(0, 3);
   return `<div class="hello"><h1>${greet}, ${esc(u.display)}!</h1><p>${sub}</p><div class="row"><button class="btn p" data-act="new-post">${I.plus}Neuer Beitrag</button><button class="btn" data-nav="board">${I.board}Redaktionsplan</button><a class="btn ghost" href="/" target="_blank" rel="noopener">${I.ext}Website</a></div></div>
   <div class="kpis">${k.map(([l, n, s, c, ic]) => `<div class="kpi" style="--c:${c}"><small>${ic}${l}</small><b>${n}</b><span>${s}</span></div>`).join('')}</div>
+  ${(() => { const nr = S.requests.filter((r) => r.status === 'neu').length, co = S.clips.filter((c) => c.status === 'offen').length, ga = S.giveaways.find((g) => g.active);
+    const chips = [nr ? `<button class="btn sm" data-nav="req">${I.req}${nr} neue Anfrage${nr > 1 ? 'n' : ''}</button>` : '', co ? `<button class="btn sm" data-nav="clips">${I.clips}${co} Clip${co > 1 ? 's' : ''} in der Queue</button>` : '', ga ? `<button class="btn sm" data-nav="gw">${I.gw}Giveaway läuft · ${S.entries.filter((e) => e.giveaway_id === ga.id).length} Teilnehmer</button>` : ''].filter(Boolean);
+    return chips.length ? `<div class="row" style="margin-bottom:20px">${chips.join('')}</div>` : ''; })()}
+  <div id="dtw" style="margin-bottom:20px">${twCard(TW)}</div>
   <div class="dgrid"><div class="dcol">
     <div class="card"><div class="bd next"><div class="ic">${I.live}</div><div><small>${ns ? (ns.live ? 'Laut Streamplan gerade live' : `Nächster Stream · ${DAYL[ns.i]}, ${ns.e.time} Uhr`) : 'Kein Stream geplant'}</small><b id="dcd">${ns ? (ns.live ? 'LIVE' : '–') : '–'}</b><small>${esc(ns?.e.game || '')}</small></div>${isAdmin() ? `<button class="btn sm" data-nav="web">Streamplan</button>` : ''}</div></div>
     <div class="card"><div class="hd"><h3>Diese Woche</h3><small>${fmtD(wS)} – ${fmtD(wE)}</small></div><div class="agenda">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = addDays(mon, i), key = iso(d), ps = S.posts.filter((p) => p.date === key).sort((a, b) => (a.time || '').localeCompare(b.time || '')), s = streamOn(d);
@@ -296,6 +309,7 @@ after.dash = () => {
   t(); cdTimer = setInterval(t, 1000);
   $('#noteform').onsubmit = async (e) => { e.preventDefault(); const v = $('#notetxt').value.trim(); if (!v) return; try { await api('/notes', { method: 'POST', body: { text: v } }); await load(); } catch (er) { fail(er); } };
   $('#notetxt').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#noteform').requestSubmit(); };
+  if (S.integrations?.twitch && (!TW || Date.now() - twAt > 60000)) getTW().then(() => { if (view === 'dash' && $('#dtw')) $('#dtw').innerHTML = twCard(TW); });
 };
 
 // ---- Redaktionsplan
@@ -504,7 +518,8 @@ function profile() {
   modal({ title: 'Profil & Passwort', body: `<div class="row" style="gap:14px">${ava(u.id, 'xl')}<div><b style="font-size:16px">${esc(u.display)}</b><div class="muted">@${esc(u.name)} · <span class="role ${u.role}">${u.roleLabel}</span></div></div></div>
     <div class="g2"><label class="f">Anzeigename<input id="pd" maxlength="30" value="${esc(u.display)}"></label><label class="f">Farbe<input id="pc" type="color" value="${esc(u.color)}"></label></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:4px 0"><b>Passwort ändern <small class="muted" style="font-weight:400">optional</small></b>
-    <div class="g2"><label class="f">Aktuelles Passwort<input id="po" type="password" autocomplete="current-password"></label><label class="f">Neues Passwort<input id="pn" type="password" minlength="8" autocomplete="new-password"></label></div>`,
+    <div class="g2"><label class="f">Aktuelles Passwort<input id="po" type="password" autocomplete="current-password"></label><label class="f">Neues Passwort<input id="pn" type="password" minlength="8" autocomplete="new-password"></label></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:4px 0"><div class="row" style="justify-content:space-between"><div class="row" style="gap:10px">${I.shield}<div><b>2-Faktor-Login</b><div class="muted" style="font-size:13px">${u.totp_on ? 'Aktiv – beim Login wird ein Code abgefragt.' : 'Extra-Schutz mit einer Authenticator-App.'}</div></div></div>${u.totp_on ? '<button type="button" class="btn sm danger" data-act="2fa-off">Ausschalten</button>' : '<button type="button" class="btn sm p" data-act="2fa-on">Einrichten</button>'}</div>`,
     onOk: async (m) => { await api('/me', { method: 'PUT', body: { display: $('#pd', m).value, color: $('#pc', m).value } }); if ($('#pn', m).value) await api('/me/password', { method: 'POST', body: { old: $('#po', m).value, password: $('#pn', m).value } }); toast('Profil gespeichert'); await load(); } });
 }
 
@@ -527,6 +542,7 @@ function openPost(id, preset = {}) {
       <div class="g2"><label class="f">Kampagne<select id="pc"><option value="">Keine</option>${S.campaigns.map((c) => `<option value="${c.id}"${c.id === v.campaign_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="f">Zuständig<select id="pa"><option value="">Niemand</option>${S.users.filter((u) => u.active).map((u) => `<option value="${u.id}"${u.id === v.assignee_id ? ' selected' : ''}>${esc(u.display)}</option>`).join('')}</select></label></div>
       <label class="f">Caption / Notizen<textarea id="pcap" maxlength="3000" style="min-height:150px" placeholder="Text, Hashtags, Links, Ideen zum Schnitt …">${esc(v.caption || '')}</textarea><div class="row" style="justify-content:space-between"><select id="ptpl" style="width:auto;height:32px;font-size:13px"><option value="">+ Vorlage einfügen</option>${S.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select><span class="cnt" id="pcnt"></span></div></label>
       <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:8px">Checkliste <span id="pckn"></span></div><div class="checks">${CHECK.map((c, i) => `<label><input type="checkbox" data-c="${i}" ${v.checklist?.[i] ? 'checked' : ''}><span>${c}</span></label>`).join('')}</div></div>
+      ${p ? `<div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:8px">Kommentare & Feedback</div><div class="cms" id="pcm">${commentsHtml(p.id)}</div><div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="pctxt" maxlength="1000" placeholder="Feedback schreiben … (Enter = senden)"><button type="button" class="btn" id="pcadd">${I.send}</button></div></div>` : ''}
       ${p ? `<div class="muted" style="font-size:12.5px">Angelegt von ${esc(uname(p.created_by))} · ${ago(p.created_at)} · zuletzt geändert ${ago(p.updated_at)}</div>` : ''}
     </div><div class="df">${p ? `<button type="button" class="btn danger" id="pdel">${I.trash}Löschen</button>` : '<span></span>'}<div class="row"><button type="button" class="btn ghost" data-x>Abbrechen</button><button class="btn p" id="psave">${I.check}${p ? 'Speichern' : 'Anlegen'}</button></div></div></form>`);
   let status = v.status;
@@ -546,6 +562,7 @@ function openPost(id, preset = {}) {
   };
   if (p) $('#pdel', d).onclick = async () => { close(); if (!(await confirmDlg('Beitrag löschen?', `„${p.title}“ wird endgültig gelöscht.`))) return; try { await api('/posts/' + p.id, { method: 'DELETE' }); const back = structuredClone(p); toast('Beitrag gelöscht', { undo: async () => { try { await api('/posts', { method: 'POST', body: back }); await load(); } catch (er) { fail(er); } } }); await load(); } catch (er) { fail(er); } };
   openLayer([ov, d]);
+  if (p) wireComments(d, p.id);
   setTimeout(() => (p ? d : $('#pt', d)).focus?.(), 40);
 }
 
@@ -559,7 +576,7 @@ function palette() {
     { g: 'Aktionen', l: 'Neue Idee', i: I.ideas, run: () => go('ideas') },
     { g: 'Aktionen', l: 'Neue Kampagne', i: I.camps, run: () => { go('camps'); campForm(); } },
     { g: 'Aktionen', l: 'Kennzahlen eintragen', i: I.kpi, run: () => go('kpi') },
-    ...NAV.flatMap((g) => g[1]).filter((x) => !x[2] || isAdmin()).map(([k, l]) => ({ g: 'Gehe zu', l, i: I[k], run: () => go(k) })),
+    ...NAV.flatMap((g) => g[1]).filter(allowed).map(([k, l]) => ({ g: 'Gehe zu', l, i: I[k], run: () => go(k) })),
     { g: 'Gehe zu', l: 'Website öffnen', i: I.ext, run: () => window.open('/', '_blank', 'noopener') },
     { g: 'Konto', l: 'Profil & Passwort', i: I.user, run: profile },
     { g: 'Konto', l: 'Ausloggen', i: I.out, run: logout }
@@ -633,6 +650,336 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openPost(); }
   if (e.key === '/') { e.preventDefault(); palette(); }
 });
+// =====================================================================
+//  Erweiterungen: Clips, Stream-Log, Ranked, News, Giveaways, Anfragen,
+//  Dateien, Deals, Wochenbericht, Integrationen, 2FA, Kommentare
+// =====================================================================
+const CLIP_ST = { offen: { l: 'Offen', c: '#b48aff' }, schnitt: { l: 'Im Schnitt', c: '#ffb020' }, fertig: { l: 'Fertig', c: '#3be8a0' } };
+const DEAL = { anfrage: { l: 'Anfrage', c: '#b48aff' }, verhandlung: { l: 'Verhandlung', c: '#ffb020' }, aktiv: { l: 'Aktiv', c: '#3be8a0' }, erledigt: { l: 'Erledigt', c: '#7c8bff' }, abgelehnt: { l: 'Abgelehnt', c: '#ff5d6c' } };
+const REQ = { neu: { l: 'Neu', c: '#ff5fd2' }, offen: { l: 'In Bearbeitung', c: '#ffb020' }, erledigt: { l: 'Erledigt', c: '#3be8a0' } };
+const GC = { 'Rainbow Six Siege': '#b48aff', 'EA Sports FC 27': '#3be8a0' };
+const gamePill = (g) => g ? `<span class="pill plat" style="--c:${GC[g] || '#8e80ad'}">${esc(g)}</span>` : '';
+const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const tsToTwitch = (t) => { const p = String(t || '').split(':').map(Number).filter((n) => !isNaN(n)); if (!p.length) return ''; while (p.length < 3) p.unshift(0); return `${p[0]}h${p[1]}m${p[2]}s`; };
+const vodLink = (c) => c.vod_url ? c.vod_url + (c.timestamp && /twitch\.tv\/videos/.test(c.vod_url) ? (c.vod_url.includes('?') ? '&' : '?') + 't=' + tsToTwitch(c.timestamp) : '') : '';
+const durMin = (d) => { const m = String(d || '').match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/); return m ? (+m[1] || 0) * 60 + (+m[2] || 0) + Math.round((+m[3] || 0) / 60) : 0; };
+const gameOpts = (sel) => `<option value="">– Spiel –</option>${S.meta.GAMES.map((g) => `<option${g === sel ? ' selected' : ''}>${g}</option>`).join('')}${sel && !S.meta.GAMES.includes(sel) ? `<option selected>${esc(sel)}</option>` : ''}`;
+const tile = (label, val, sub, c, ic = '') => `<div class="kpi" style="--c:${c}"><small>${ic}${label}</small><b>${val}</b><span>${sub}</span></div>`;
+Object.assign(I, {
+  report: P('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>'),
+  clips: P('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 7.9L20 20M8.1 16.1L20 4M14 12h0"/>'),
+  streams: I.live,
+  ranks: P('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0zM17 5h3v2a3 3 0 01-3 3M7 5H4v2a3 3 0 003 3"/>'),
+  news: P('<path d="M4 5h13v14a2 2 0 01-2 2H6a2 2 0 01-2-2zM17 9h3v10a2 2 0 01-2 2M8 9h5M8 13h5M8 17h3"/>'),
+  gw: P('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M12 8c-2-4-6-4-6-1s4 1 6 1zm0 0c2-4 6-4 6-1s-4 1-6 1z"/>'),
+  req: P('<path d="M3 7l9 6 9-6"/><rect x="3" y="5" width="18" height="14" rx="2"/>'),
+  deals: P('<path d="M3 12l4-4 4 3 3-3 7 6M3 12l6 6 3-2 3 3 6-5"/>'),
+  files: P('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
+  integ: P('<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 01-10 0zM12 16v5"/>'),
+  shield: P('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'),
+  dl: P('<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>'),
+  play: P('<path d="M8 5v14l11-7z" fill="currentColor"/>')
+});
+
+// ---- Twitch-Daten (lazy)
+let TW = null, twAt = 0;
+async function getTW(fresh = false) {
+  if (!S.integrations?.twitch) return null;
+  if (!fresh && TW && Date.now() - twAt < 60000) return TW;
+  try { TW = (await api('/twitch' + (fresh ? '?fresh=1' : ''))).twitch; twAt = Date.now(); } catch { TW = { error: 'Twitch nicht erreichbar' }; }
+  return TW;
+}
+function twCard(t, full = false) {
+  if (!S.integrations?.twitch) return `<div class="card bd row" style="justify-content:space-between"><div class="row" style="gap:12px">${I.live}<div><b>Twitch verbinden</b><div class="muted" style="font-size:13px">Live-Status, Follower und VODs automatisch abrufen.</div></div></div>${isOwner() ? `<button class="btn sm" data-nav="integ">Einrichten</button>` : '<span class="muted" style="font-size:13px">Owner fragen</span>'}</div>`;
+  if (!t) return `<div class="card bd row"><span class="spin"></span><span class="muted">Lade Twitch …</span></div>`;
+  if (t.error) return `<div class="card bd row" style="justify-content:space-between"><span style="color:var(--rd)">Twitch: ${esc(t.error)}</span>${isOwner() ? `<button class="btn sm" data-nav="integ">Prüfen</button>` : ''}</div>`;
+  const head = `<div class="row" style="gap:14px">${t.avatar ? `<img src="${esc(t.avatar)}" alt="" style="width:48px;height:48px;border-radius:50%;box-shadow:0 0 0 2px ${t.live ? '#ff3b5c' : 'var(--line2)'}">` : ''}<div style="flex:1;min-width:0"><div class="row" style="gap:8px"><b style="font-size:16px">twitch.tv/${esc(t.login)}</b>${t.live ? '<span class="pill" style="color:#ff5d6c;border-color:#ff5d6c55;background:#ff5d6c14"><i></i>LIVE</span>' : '<span class="pill">Offline</span>'}</div><div class="muted" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.live ? `${esc(t.game)} · ${fmtN(t.viewers)} Zuschauer · „${esc(t.title)}“` : 'Gerade nicht live'}</div></div>${t.followers != null ? `<div style="text-align:right"><b style="font:800 22px var(--disp)">${fmtN(t.followers)}</b><div class="muted" style="font-size:12px">Follower</div></div>` : ''}<a class="btn sm" href="https://www.twitch.tv/${esc(t.login)}" target="_blank" rel="noopener">${I.ext}</a></div>`;
+  if (!full) return `<div class="card bd">${head}</div>`;
+  const vods = (t.vods || []).map((v) => { const dt = v.created_at.slice(0, 10), have = S.streams.some((s) => s.date === dt && s.title === v.title);
+    return `<div class="vod"><a href="${esc(v.url)}" target="_blank" rel="noopener" class="th" style="background-image:url('${esc(v.thumb)}')"><span>${esc(v.duration)}</span></a><div style="min-width:0"><b>${esc(v.title)}</b><small class="muted">${fmtD(dt, { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${fmtN(v.views)} Aufrufe</small></div>${have ? '<span class="pill" style="color:var(--gr)">im Log</span>' : `<button class="btn sm" data-act="vod-import" data-date="${dt}" data-title="${esc(v.title)}" data-min="${durMin(v.duration)}" data-url="${esc(v.url)}">${I.plus}Ins Log</button>`}</div>`; }).join('');
+  return `<div class="card"><div class="bd">${head}</div>${vods ? `<div class="hd" style="border-top:1px solid var(--line)"><h3>Letzte VODs</h3><button class="btn sm ghost" data-act="tw-refresh">Aktualisieren</button></div><div class="vods">${vods}</div>` : ''}</div>`;
+}
+
+// ---- Clip-Queue
+function vClips() {
+  const col = (k) => { const L = S.clips.filter((c) => c.status === k);
+    return `<div class="col" style="--c:${CLIP_ST[k].c};max-height:none"><div class="ch"><i></i>${CLIP_ST[k].l}<span>${L.length}</span></div><div class="cl">${L.map((c) => { const link = vodLink(c), nxt = { offen: 'schnitt', schnitt: 'fertig' }[k];
+      return `<div class="pc" style="cursor:default"><div class="tg">${gamePill(c.game)}${c.timestamp ? `<span class="pill" style="font-family:var(--mono)">${esc(c.timestamp)}</span>` : ''}</div><h4>${esc(c.title)}</h4>${c.note ? `<div class="muted" style="font-size:13px;white-space:pre-wrap">${esc(c.note)}</div>` : ''}
+        <div class="ft">${ava(c.created_by)}<span>${esc(uname(c.created_by))} · ${ago(c.created_at)}</span></div>
+        <div class="row" style="gap:6px">${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${I.play}VOD</a>` : ''}${nxt ? `<button class="btn sm" data-act="clip-next" data-id="${c.id}" data-v="${nxt}">${nxt === 'schnitt' ? 'Schneiden' : 'Fertig'} →</button>` : ''}${!c.post_id ? `<button class="btn sm ghost" data-act="clip-post" data-id="${c.id}" title="Beitrag daraus machen">${I.board}Beitrag</button>` : `<button class="btn sm ghost" data-post="${c.post_id}">${I.board}Zum Beitrag</button>`}<button class="btn sm icon ghost" data-act="clip-del" data-id="${c.id}" title="Löschen" style="margin-left:auto">${I.trash}</button></div></div>`; }).join('')}</div></div>`; };
+  return ph('Clip-Queue', 'Zeitstempel aus dem Stream sammeln – daraus werden Clips, Shorts und TikToks.') +
+    `<form class="card bd" id="clipform" style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,2fr) 110px 170px auto;gap:10px;margin-bottom:18px;align-items:end">
+      <label class="f">Was passiert?<input id="clt" required maxlength="140" placeholder="z. B. 1v4 Clutch auf Bank"></label><label class="f">VOD-Link <small>optional</small><input id="clu" type="url" placeholder="https://www.twitch.tv/videos/…"></label>
+      <label class="f">Zeit<input id="cls" maxlength="20" placeholder="1:23:40"></label><label class="f">Spiel<select id="clg">${gameOpts('')}</select></label><button class="btn p">${I.plus}In die Queue</button>
+      <label class="f" style="grid-column:1/-1">Notiz für den Schnitt <small>optional</small><input id="cln" maxlength="800" placeholder="z. B. mit Zoom auf den letzten Kill, Musik drunter"></label></form>
+    <div class="board" style="grid-template-columns:repeat(3,minmax(260px,1fr))">${['offen', 'schnitt', 'fertig'].map(col).join('')}</div>`;
+}
+after.clips = () => {
+  $('#clipform').onsubmit = async (e) => { e.preventDefault(); try { await api('/clips', { method: 'POST', body: { title: $('#clt').value, vod_url: $('#clu').value, timestamp: $('#cls').value, game: $('#clg').value, note: $('#cln').value } }); toast('Clip in der Queue'); await load(); $('#clt')?.focus(); } catch (er) { fail(er); } };
+};
+
+// ---- Stream-Log & Twitch
+function vStreams() {
+  const since = iso(addDays(new Date(), -30)), L = S.streams.filter((s) => s.date >= since);
+  const mins = L.reduce((a, s) => a + (s.duration_min || 0), 0), pk = L.filter((s) => s.peak != null);
+  const games = {}; S.streams.forEach((s) => { const g = s.game || 'Sonstiges'; (games[g] = games[g] || []).push(s); });
+  const gstat = Object.entries(games).map(([g, a]) => ({ g, n: a.length, avg: Math.round(a.reduce((x, s) => x + (s.avg || s.peak || 0), 0) / a.length), fol: a.reduce((x, s) => x + (s.new_followers || 0), 0) })).sort((a, b) => b.avg - a.avg);
+  const mx = Math.max(1, ...gstat.map((x) => x.avg));
+  return ph('Stream-Log & Twitch', 'Nach jedem Stream kurz eintragen – so seht ihr, welche Tage und Spiele am besten laufen.', `<button class="btn p" data-act="stream-form">${I.plus}Stream eintragen</button>`) +
+    `<div id="twbox" style="margin-bottom:18px">${twCard(TW, true)}</div>
+    <div class="kpis">${tile('Streams (30 Tage)', L.length, `${S.streams.length} insgesamt`, '#b48aff', I.live)}${tile('Stunden live', Math.round(mins / 6) / 10, 'letzte 30 Tage', '#3fe3ff', I.clock)}${tile('Ø Peak-Zuschauer', pk.length ? Math.round(pk.reduce((a, s) => a + s.peak, 0) / pk.length) : '–', `Rekord: ${Math.max(0, ...S.streams.map((s) => s.peak || 0)) || '–'}`, '#ff5fd2', I.up)}${tile('Neue Follower', '+' + L.reduce((a, s) => a + (s.new_followers || 0), 0), 'letzte 30 Tage', '#3be8a0', I.team)}</div>
+    ${gstat.length ? `<div class="card" style="margin-bottom:18px"><div class="hd"><h3>Spiele im Vergleich</h3><small>Ø Zuschauer pro Stream</small></div><div class="bd" style="display:grid;gap:12px">${gstat.map((x) => `<div><div class="row" style="justify-content:space-between;margin-bottom:6px"><span class="row" style="gap:8px">${gamePill(x.g)}<span class="muted" style="font-size:13px">${x.n} Streams · +${x.fol} Follower</span></span><b>${x.avg}</b></div><div class="prog" style="--c:${GC[x.g] || 'var(--v)'};height:10px"><i style="width:${x.avg / mx * 100}%"></i></div></div>`).join('')}</div></div>` : ''}
+    ${S.streams.length ? `<div class="card tscroll"><table class="tbl"><thead><tr><th>Datum</th><th>Spiel</th><th>Titel</th><th>Dauer</th><th>Peak</th><th>Ø</th><th>Follower</th><th></th></tr></thead><tbody>${S.streams.map((s) => `<tr class="click" data-act="stream-form" data-id="${s.id}"><td>${fmtD(s.date, { weekday: 'short', day: '2-digit', month: '2-digit' })}</td><td>${gamePill(s.game) || '–'}</td><td><b>${esc(s.title || '–')}</b>${s.highlights ? `<div class="muted" style="font-size:12.5px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.highlights)}</div>` : ''}</td><td>${s.duration_min ? `${Math.floor(s.duration_min / 60)}:${pad(s.duration_min % 60)} h` : '–'}</td><td>${s.peak ?? '–'}</td><td>${s.avg ?? '–'}</td><td>${s.new_followers != null ? '+' + s.new_followers : '–'}</td><td style="text-align:right"><button class="btn sm icon ghost" data-act="stream-del" data-id="${s.id}" title="Löschen">${I.trash}</button></td></tr>`).join('')}</tbody></table></div>`
+      : emptyBox(I.live, 'Noch keine Streams eingetragen', 'Trag nach dem nächsten Stream die Zahlen ein – oder übernimm VODs von Twitch.', `<button class="btn p" data-act="stream-form">${I.plus}Stream eintragen</button>`)}`;
+}
+after.streams = async () => { if (S.integrations?.twitch && !TW) { await getTW(); if (view === 'streams' && $('#twbox')) $('#twbox').innerHTML = twCard(TW, true); } };
+function streamForm(id, preset = {}) {
+  const s = id ? S.streams.find((x) => x.id === id) : { date: iso(new Date()), game: '', title: '', duration_min: '', peak: '', avg: '', new_followers: '', highlights: '', ...preset };
+  modal({ title: id ? 'Stream bearbeiten' : 'Stream eintragen', wide: true, ok: id ? 'Speichern' : 'Eintragen',
+    body: `<div class="g3"><label class="f">Datum<input id="sd" type="date" required value="${esc(s.date)}"></label><label class="f">Spiel<select id="sg">${gameOpts(s.game)}</select></label><label class="f">Dauer <small>Minuten</small><input id="sm" type="number" min="0" inputmode="numeric" value="${s.duration_min ?? ''}"></label></div>
+      <label class="f">Titel<input id="st" maxlength="140" value="${esc(s.title || '')}" placeholder="z. B. Ranked Grind bis Diamond"></label>
+      <div class="g3"><label class="f">Peak-Zuschauer<input id="sp" type="number" min="0" inputmode="numeric" value="${s.peak ?? ''}"></label><label class="f">Ø Zuschauer<input id="sa" type="number" min="0" inputmode="numeric" value="${s.avg ?? ''}"></label><label class="f">Neue Follower<input id="sf" type="number" min="0" inputmode="numeric" value="${s.new_followers ?? ''}"></label></div>
+      <label class="f">Highlights <small>landen auch gut in der Clip-Queue</small><textarea id="sh" maxlength="1500" placeholder="z. B. 1:23:40 Ace auf Oregon, 2:10:00 Rage-Moment">${esc(s.highlights || '')}</textarea></label>`,
+    onOk: async (m) => { const body = { date: $('#sd', m).value, game: $('#sg', m).value, title: $('#st', m).value, duration_min: $('#sm', m).value, peak: $('#sp', m).value, avg: $('#sa', m).value, new_followers: $('#sf', m).value, highlights: $('#sh', m).value };
+      await api('/streams' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body }); toast(id ? 'Gespeichert' : 'Stream eingetragen'); await load(); } });
+}
+
+// ---- Ranked-Tracker
+function vRanks() {
+  const card = (g) => { const L = S.ranks.filter((r) => r.game === g), cur = L[0];
+    return `<div class="card cc" style="--c:${GC[g]}"><div class="row" style="justify-content:space-between">${gamePill(g)}<button class="btn sm" data-act="rank-form" data-g="${esc(g)}">${I.plus}Neuer Stand</button></div>
+      ${cur ? `<div><div class="muted" style="font-size:13px">Aktueller Rang · ${fmtD(cur.date, { day: '2-digit', month: '2-digit', year: 'numeric' })}</div><h3 style="font-size:34px;margin-top:4px">${esc(cur.rank)}</h3>${cur.points != null ? `<div class="muted">${fmtN(cur.points)} Punkte</div>` : ''}${cur.public ? '<span class="pill" style="color:var(--gr);margin-top:8px">auf der Website sichtbar</span>' : '<span class="pill" style="margin-top:8px">nur intern</span>'}</div>
+        <div style="display:grid;gap:0;border-top:1px solid var(--line);margin:0 -20px -20px">${L.slice(0, 8).map((r, i) => { const prev = L[i + 1], d = r.points != null && prev?.points != null ? r.points - prev.points : null;
+          return `<div class="row" style="padding:10px 20px;border-bottom:1px solid var(--line);gap:10px"><span class="muted" style="width:70px;font-size:13px">${fmtD(r.date)}</span><b style="flex:1">${esc(r.rank)}</b>${r.points != null ? `<span>${fmtN(r.points)}</span>` : ''}${d != null ? `<span class="${d >= 0 ? 'up' : 'dn'}" style="font-size:12.5px;font-weight:700;width:60px;text-align:right">${d >= 0 ? '+' : ''}${fmtN(d)}</span>` : '<span style="width:60px"></span>'}<button class="btn sm icon ghost" data-act="rank-del" data-id="${r.id}" title="Löschen">${I.trash}</button></div>`; }).join('')}</div>`
+        : emptyBox(I.ranks, 'Noch kein Rang', 'Trag den aktuellen Stand ein.')}</div>`; };
+  return ph('Ranked-Tracker', 'Rang-Verlauf für Rainbow Six Siege und EA Sports FC 27 – auf Wunsch auch auf der Website.') + `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))">${S.meta.GAMES.map(card).join('')}</div>`;
+}
+function rankForm(g) {
+  modal({ title: 'Neuer Rang-Stand', ok: 'Eintragen', body: `<div class="g2"><label class="f">Spiel<select id="rg">${S.meta.GAMES.map((x) => `<option${x === g ? ' selected' : ''}>${x}</option>`).join('')}</select></label><label class="f">Datum<input id="rd" type="date" required value="${iso(new Date())}"></label></div>
+    <div class="g2"><label class="f">Rang<input id="rr" required maxlength="40" placeholder="${g === 'EA Sports FC 27' ? 'z. B. Division 3' : 'z. B. Platinum II'}"></label><label class="f">Punkte <small>optional</small><input id="rp" type="number" min="0" inputmode="numeric" placeholder="${g === 'EA Sports FC 27' ? 'z. B. Siege/Punkte' : 'z. B. 3420'}"></label></div>
+    <label class="f">Notiz <small>optional</small><input id="rn" maxlength="200"></label><label class="row" style="gap:12px;font-weight:600"><span class="switch"><input type="checkbox" id="rpub" checked><span></span></span>Auf der Website zeigen</label>`,
+    onOk: async (m) => { await api('/ranks', { method: 'POST', body: { game: $('#rg', m).value, date: $('#rd', m).value, rank: $('#rr', m).value, points: $('#rp', m).value, note: $('#rn', m).value, public: $('#rpub', m).checked } }); toast('Rang eingetragen'); await load(); } });
+}
+
+// ---- News
+function vNews() {
+  return ph('News', 'Updates schreiben, die auf der Website im News-Bereich erscheinen.', `<button class="btn p" data-act="news-form">${I.plus}Neue News</button>`) +
+    (S.news.length ? `<div style="display:grid;gap:12px">${S.news.map((n) => `<div class="card bd" style="display:grid;gap:10px"><div class="row" style="justify-content:space-between"><div class="row" style="gap:8px">${n.published ? '<span class="pill" style="color:var(--gr)"><i></i>Online</span>' : '<span class="pill"><i></i>Entwurf</span>'}${n.pinned ? '<span class="pill" style="color:var(--v2)">📌 angepinnt</span>' : ''}<span class="muted" style="font-size:13px">${esc(uname(n.created_by))} · ${ago(n.created_at)}</span></div>
+      <div class="row" style="gap:4px"><button class="btn sm" data-act="news-pub" data-id="${n.id}">${n.published ? 'Offline nehmen' : 'Veröffentlichen'}</button><button class="btn sm icon ghost" data-act="news-pin" data-id="${n.id}" title="Anpinnen">${I.pin}</button><button class="btn sm icon ghost" data-act="news-form" data-id="${n.id}" title="Bearbeiten">${I.edit}</button><button class="btn sm icon ghost" data-act="news-del" data-id="${n.id}" title="Löschen">${I.trash}</button></div></div>
+      <h3 style="font:800 20px var(--disp)">${esc(n.title)}</h3><p style="margin:0;color:var(--fg2);white-space:pre-wrap">${esc(n.text)}</p></div>`).join('')}</div>`
+      : emptyBox(I.news, 'Noch keine News', 'Schreib die erste Meldung – z. B. zum nächsten Event.', `<button class="btn p" data-act="news-form">${I.plus}News schreiben</button>`));
+}
+function newsForm(id) {
+  const n = id ? S.news.find((x) => x.id === id) : { title: '', text: '', published: 0, pinned: 0 };
+  modal({ title: id ? 'News bearbeiten' : 'Neue News', wide: true, body: `<label class="f">Überschrift<input id="nt" required maxlength="120" value="${esc(n.title)}" placeholder="z. B. Subathon am 27.12.!"></label><label class="f">Text<textarea id="nx" required maxlength="4000" style="min-height:180px">${esc(n.text)}</textarea></label>
+    <div class="row" style="gap:24px"><label class="row" style="gap:12px;font-weight:600"><span class="switch"><input type="checkbox" id="np" ${n.published ? 'checked' : ''}><span></span></span>Auf der Website zeigen</label><label class="row" style="gap:12px;font-weight:600"><span class="switch"><input type="checkbox" id="nn" ${n.pinned ? 'checked' : ''}><span></span></span>Oben anpinnen</label></div>`,
+    onOk: async (m) => { await api('/news' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: { title: $('#nt', m).value, text: $('#nx', m).value, published: $('#np', m).checked, pinned: $('#nn', m).checked } }); toast('News gespeichert'); await load(); } });
+}
+
+// ---- Giveaways
+function vGw() {
+  const today = iso(new Date());
+  return ph('Giveaways', 'Gewinnspiel anlegen – Zuschauer tragen sich auf der Website mit ihrem Twitch-Namen ein, ihr zieht per Zufall.', `<button class="btn p" data-act="gw-form">${I.plus}Neues Giveaway</button>`) +
+    (S.giveaways.length ? `<div class="cards">${S.giveaways.map((g) => { const es = S.entries.filter((e) => e.giveaway_id === g.id), over = g.ends && g.ends < today;
+      return `<div class="card cc" style="--c:${g.active ? '#ffb020' : '#5e5080'}"><div class="acts"><button class="btn sm icon ghost" data-act="gw-form" data-id="${g.id}" title="Bearbeiten">${I.edit}</button><button class="btn sm icon ghost" data-act="gw-del" data-id="${g.id}" title="Löschen">${I.trash}</button></div>
+        <div class="row" style="gap:8px">${g.active ? '<span class="pill" style="color:var(--or)"><i></i>Läuft · auf der Website</span>' : '<span class="pill">Beendet</span>'}${over && g.active ? '<span class="pill" style="color:var(--rd)">Enddatum vorbei</span>' : ''}</div>
+        <h3>${esc(g.title)}</h3><div class="meta">${g.prize ? `<span>🎁 ${esc(g.prize)}</span>` : ''}${g.ends ? `<span>⏰ bis ${fmtD(g.ends, { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>` : ''}<span>👥 ${es.length} Teilnehmer</span></div>
+        ${g.winner ? `<div style="padding:14px;border-radius:12px;background:#ffb02014;border:1px solid #ffb02055;text-align:center"><div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase">Gewinner</div><b style="font:800 24px var(--disp);color:var(--or)">🏆 ${esc(g.winner)}</b></div>` : ''}
+        <div class="row"><button class="btn sm ${g.winner ? '' : 'p'}" data-act="gw-draw" data-id="${g.id}" ${es.length ? '' : 'disabled'}>${g.winner ? 'Neu ziehen' : '🎲 Gewinner ziehen'}</button><button class="btn sm" data-act="gw-toggle" data-id="${g.id}">${g.active ? 'Beenden' : 'Wieder starten'}</button><button class="btn sm ghost" data-act="gw-add" data-id="${g.id}">${I.plus}Teilnehmer</button></div>
+        ${es.length ? `<details><summary class="muted" style="cursor:pointer;font-size:13px">Teilnehmer anzeigen</summary><div class="row" style="gap:6px;margin-top:10px">${es.map((e) => `<span class="pill">${esc(e.name)}<button class="btn sm icon ghost" style="width:18px;height:18px" data-act="entry-del" data-id="${e.id}" title="Entfernen">${I.x}</button></span>`).join('')}</div></details>` : ''}</div>`; }).join('')}</div>`
+      : emptyBox(I.gw, 'Noch kein Giveaway', 'Leg eins an – es erscheint dann automatisch auf der Website.', `<button class="btn p" data-act="gw-form">${I.plus}Giveaway anlegen</button>`));
+}
+function gwForm(id) {
+  const g = id ? S.giveaways.find((x) => x.id === id) : { title: '', prize: '', text: '', ends: '', active: 1 };
+  modal({ title: id ? 'Giveaway bearbeiten' : 'Neues Giveaway', body: `<label class="f">Titel<input id="gt" required maxlength="100" value="${esc(g.title)}" placeholder="z. B. Weihnachts-Giveaway"></label><label class="f">Preis<input id="gp" maxlength="120" value="${esc(g.prize || '')}" placeholder="z. B. 2x R6 Credits-Pack"></label>
+    <label class="f">Text auf der Website <small>optional</small><textarea id="gx" maxlength="600" style="min-height:80px">${esc(g.text || '')}</textarea></label><div class="g2"><label class="f">Endet am<input id="ge" type="date" value="${esc(g.ends || '')}"></label><label class="row" style="gap:12px;font-weight:600;align-self:end;height:40px"><span class="switch"><input type="checkbox" id="ga" ${g.active ? 'checked' : ''}><span></span></span>Läuft (Website)</label></div>`,
+    onOk: async (m) => { await api('/giveaways' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: { title: $('#gt', m).value, prize: $('#gp', m).value, text: $('#gx', m).value, ends: $('#ge', m).value, active: $('#ga', m).checked } }); toast('Giveaway gespeichert'); await load(); } });
+}
+
+// ---- Anfragen
+function vReq() {
+  const f = V.req || 'neu', L = S.requests.filter((r) => f === 'alle' || r.status === f);
+  const cnt = (k) => S.requests.filter((r) => r.status === k).length;
+  return ph('Anfragen', 'Nachrichten aus dem Kontaktformular der Website – Kooperationen, Sponsoring und mehr.') +
+    `<div class="seg" style="margin-bottom:16px">${[['neu', 'Neu'], ['offen', 'In Bearbeitung'], ['erledigt', 'Erledigt'], ['alle', 'Alle']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="req-filter" data-v="${k}">${l}${k !== 'alle' ? ` <span class="muted">${cnt(k)}</span>` : ''}</button>`).join('')}</div>` +
+    (L.length ? `<div style="display:grid;gap:12px">${L.map((r) => `<div class="card bd" style="display:grid;gap:10px"><div class="row" style="justify-content:space-between"><div class="row" style="gap:10px"><span class="ava lg" style="--c:${REQ[r.status].c}">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><div class="muted" style="font-size:13px">${esc(r.email)} · ${ago(r.created_at)}</div></div></div><div class="row" style="gap:6px">${r.kind ? `<span class="pill">${esc(r.kind)}</span>` : ''}<span class="pill" style="color:${REQ[r.status].c}"><i></i>${REQ[r.status].l}</span></div></div>
+      <p style="margin:0;white-space:pre-wrap;color:var(--fg2)">${esc(r.message)}</p>
+      <div class="row" style="gap:6px"><button class="btn sm" data-act="req-copy" data-v="${esc(r.email)}">${I.copy}E-Mail kopieren</button>${r.status !== 'offen' ? `<button class="btn sm" data-act="req-st" data-id="${r.id}" data-v="offen">In Bearbeitung</button>` : ''}${r.status !== 'erledigt' ? `<button class="btn sm" data-act="req-st" data-id="${r.id}" data-v="erledigt">${I.check}Erledigt</button>` : ''}<button class="btn sm icon ghost" data-act="req-del" data-id="${r.id}" title="Löschen" style="margin-left:auto">${I.trash}</button></div></div>`).join('')}</div>`
+      : emptyBox(I.req, 'Keine Anfragen', f === 'neu' ? 'Alles abgearbeitet.' : 'Hier ist nichts.'));
+}
+
+// ---- Dateien
+function vFiles() {
+  const folders = [...new Set(S.files.map((f) => f.folder).filter(Boolean))].sort(), f = V.folder || '';
+  const L = S.files.filter((x) => !f || x.folder === f), total = S.files.reduce((a, x) => a + x.size, 0);
+  return ph('Dateien', `Thumbnails, Overlays, Logos, Sounds – ${S.files.length} Dateien · ${fmtSize(total)} (max. 20 MB pro Datei)`) +
+    `<label class="card drop" id="dropzone"><input type="file" id="fin" multiple hidden>${I.up}<b>Dateien hierher ziehen oder klicken</b><span class="muted">Bilder, Videos, Audio, PDFs …</span><div class="row" style="gap:8px;margin-top:6px" onclick="event.preventDefault()"><input id="ffold" list="folds" placeholder="Ordner (optional), z. B. Thumbnails" maxlength="40" style="width:280px;height:36px" value="${esc(f)}"><datalist id="folds">${folders.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div><div class="prog" id="fprog" hidden style="width:min(400px,100%);margin-top:8px"><i style="width:0"></i></div></label>
+    ${folders.length ? `<div class="seg" style="margin:16px 0">${[['', 'Alle'], ...folders.map((x) => [x, x])].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="folder" data-v="${esc(k)}">${I.files}${esc(l)}</button>`).join('')}</div>` : '<div style="height:16px"></div>'}
+    ${L.length ? `<div class="fgrid">${L.map((x) => { const img = /^image\/(png|jpe?g|gif|webp|avif)$/.test(x.type);
+      return `<div class="card fc"><a class="fp" href="/api/files/${x.id}" target="_blank" rel="noopener">${img ? `<img src="/api/files/${x.id}" alt="" loading="lazy">` : `<span>${/video/.test(x.type) ? I.play : /audio/.test(x.type) ? I.live : I.files}<em>${esc((x.name.split('.').pop() || '').toUpperCase().slice(0, 5))}</em></span>`}</a>
+        <div class="fi"><b title="${esc(x.name)}">${esc(x.name)}</b><small class="muted">${fmtSize(x.size)}${x.folder ? ' · ' + esc(x.folder) : ''} · ${esc(uname(x.created_by))}</small></div><div class="row" style="gap:4px;padding:0 12px 12px"><a class="btn sm" href="/api/files/${x.id}?dl=1">${I.dl}Laden</a><button class="btn sm icon ghost" data-act="file-del" data-id="${x.id}" title="Löschen" style="margin-left:auto">${I.trash}</button></div></div>`; }).join('')}</div>`
+      : emptyBox(I.files, 'Noch keine Dateien', 'Lade das erste Thumbnail oder Overlay hoch.')}`;
+}
+function uploadOne(file, folder, onProg) {
+  return new Promise((res, rej) => {
+    if (file.size > 20 * 1048576) return rej(new Error(`${file.name}: größer als 20 MB`));
+    const x = new XMLHttpRequest();
+    x.open('PUT', `/api/files?name=${encodeURIComponent(file.name)}&folder=${encodeURIComponent(folder)}`);
+    x.setRequestHeader('X-GF', '1'); x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? res(d) : rej(new Error(d.error || 'Upload fehlgeschlagen')); };
+    x.onerror = () => rej(new Error('Keine Verbindung'));
+    x.send(file);
+  });
+}
+async function uploadFiles(list) {
+  const files = [...list]; if (!files.length) return;
+  const folder = $('#ffold')?.value.trim() || '', pr = $('#fprog');
+  if (pr) pr.hidden = false;
+  let ok = 0;
+  for (let i = 0; i < files.length; i++) {
+    try { await uploadOne(files[i], folder, (p) => { if (pr) pr.firstElementChild.style.width = ((i + p) / files.length * 100) + '%'; }); ok++; } catch (e) { fail(e); }
+  }
+  if (ok) toast(`${ok} Datei${ok > 1 ? 'en' : ''} hochgeladen`);
+  V.folder = folder; await load();
+}
+after.files = () => {
+  const dz = $('#dropzone'), fin = $('#fin');
+  fin.onchange = () => uploadFiles(fin.files);
+  dz.ondragover = (e) => { if (dragId != null) return; e.preventDefault(); dz.classList.add('over'); };
+  dz.ondragleave = () => dz.classList.remove('over');
+  dz.ondrop = (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); dz.classList.remove('over'); uploadFiles(e.dataTransfer.files); };
+  $('#ffold').onclick = (e) => e.stopPropagation();
+};
+
+// ---- Sponsoren & Deals
+function vDeals() {
+  return ph('Sponsoren & Deals', 'Kooperationen im Blick: wer, was, bis wann.', `<button class="btn p" data-act="deal-form">${I.plus}Neuer Deal</button>`) +
+    `<div class="board">${S.meta.DEAL_ST.map((k) => { const L = S.deals.filter((d) => d.status === k);
+      return `<div class="col" style="--c:${DEAL[k].c};max-height:none"><div class="ch"><i></i>${DEAL[k].l}<span>${L.length}</span><button class="btn sm icon ghost" data-act="deal-form" data-st="${k}" title="Neu">${I.plus}</button></div><div class="cl">${L.map((d) => { const soon = d.end && d.status === 'aktiv' && d.end <= iso(addDays(new Date(), 7));
+        return `<div class="pc" data-act="deal-form" data-id="${d.id}" style="cursor:pointer"><h4>${esc(d.partner)}</h4><div class="tg">${d.kind ? `<span class="pill">${esc(d.kind)}</span>` : ''}${d.value ? `<span class="pill" style="color:var(--gr)">${esc(d.value)}</span>` : ''}</div>${d.start || d.end ? `<div class="ft"><span class="${soon ? 'late' : ''}">📅 ${fmtD(d.start) || '…'} – ${fmtD(d.end) || '…'}${soon ? ' · endet bald' : ''}</span></div>` : ''}</div>`; }).join('')}</div></div>`; }).join('')}</div>`;
+}
+function dealForm(id, st) {
+  const d = id ? S.deals.find((x) => x.id === id) : { partner: '', kind: '', value: '', status: st || 'anfrage', start: '', end: '', contact: '', note: '' };
+  modal({ title: id ? d.partner : 'Neuer Deal', wide: true, ok: id ? 'Speichern' : 'Anlegen',
+    body: `<div class="g2"><label class="f">Partner / Firma<input id="dp" required maxlength="80" value="${esc(d.partner)}"></label><label class="f">Status<select id="ds">${S.meta.DEAL_ST.map((k) => `<option value="${k}"${k === d.status ? ' selected' : ''}>${DEAL[k].l}</option>`).join('')}</select></label></div>
+      <div class="g2"><label class="f">Art<input id="dk" maxlength="60" value="${esc(d.kind || '')}" placeholder="z. B. Werbung im Stream, Affiliate-Code"></label><label class="f">Wert<input id="dv" maxlength="60" value="${esc(d.value || '')}" placeholder="z. B. 200 €, 10 % Provision"></label></div>
+      <div class="g3"><label class="f">Start<input id="da" type="date" value="${esc(d.start || '')}"></label><label class="f">Ende<input id="de" type="date" value="${esc(d.end || '')}"></label><label class="f">Kontakt<input id="dc" maxlength="160" value="${esc(d.contact || '')}" placeholder="Name / E-Mail"></label></div>
+      <label class="f">Notizen<textarea id="dn" maxlength="1500" placeholder="Was ist vereinbart? Pflichten, Termine, Code …">${esc(d.note || '')}</textarea></label>${id ? `<button type="button" class="btn danger sm" id="ddel" style="justify-self:start">${I.trash}Deal löschen</button>` : ''}`,
+    onOk: async (m) => { const body = { partner: $('#dp', m).value, status: $('#ds', m).value, kind: $('#dk', m).value, value: $('#dv', m).value, start: $('#da', m).value, end: $('#de', m).value, contact: $('#dc', m).value, note: $('#dn', m).value };
+      await api('/deals' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body }); toast('Deal gespeichert'); await load(); } });
+  if (id) $('#ddel').onclick = async () => { closeLayer(); if (!(await confirmDlg('Deal löschen?', d.partner))) return; try { await api('/deals/' + id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } };
+}
+
+// ---- Wochenbericht
+let REP = null;
+function vReport() {
+  const head = ph('Wochenbericht', 'Die letzten 7 Tage auf einen Blick. Jeden Montag um 8 Uhr landet er automatisch in Discord (wenn verbunden).', `<button class="btn" data-act="rep-copy">${I.copy}Als Text kopieren</button>${isAdmin() && S.integrations?.discord ? `<button class="btn p" data-act="rep-send">${I.send}In Discord posten</button>` : ''}`);
+  if (!REP) return head + '<div class="card bd row"><span class="spin"></span><span class="muted">Bericht wird erstellt …</span></div>';
+  const r = REP.report;
+  return head + `<div class="kpis">${tile('Veröffentlicht', r.published.length, 'Beiträge in 7 Tagen', '#3be8a0', I.send)}${tile('Geplant', r.planned.length, 'für die nächsten 7 Tage', '#3fe3ff', I.cal)}${tile('Streams', r.streams.count, `${r.streams.hours} Std. · Peak ${r.streams.peak}`, '#b48aff', I.live)}${tile('Neue Follower', '+' + r.streams.new_followers, 'laut Stream-Log', '#ff5fd2', I.team)}</div>
+    <div class="dgrid"><div class="dcol">
+      <div class="card"><div class="hd"><h3>Veröffentlicht</h3><small>${fmtD(r.from)} – ${fmtD(r.to)}</small></div>${r.published.length ? r.published.map((p) => `<div class="task" data-post="${p.id}">${platPill(p.platform)}<b>${esc(p.title)}</b></div>`).join('') : '<div class="bd muted">Diese Woche nichts veröffentlicht.</div>'}</div>
+      <div class="card"><div class="hd"><h3>Kommt als Nächstes</h3><small>nächste 7 Tage</small></div>${r.planned.length ? r.planned.map((p) => `<div class="task" data-post="${p.id}">${stPill(p.status)}<b>${esc(p.title)}</b>${platPill(p.platform)}<small class="muted">${fmtD(p.date, { weekday: 'short', day: '2-digit', month: '2-digit' })}${p.time ? ' · ' + esc(p.time) : ''}</small></div>`).join('') : '<div class="bd muted">Noch nichts geplant.</div>'}</div>
+    </div><div class="dcol">
+      <div class="card"><div class="hd"><h3>Follower-Entwicklung</h3><small>aus den Kennzahlen</small></div>${r.growth.length ? r.growth.map((g) => `<div class="task" style="cursor:default">${platPill(g.platform)}<b>${fmtN(g.followers)}</b><span class="${g.delta >= 0 ? 'up' : 'dn'}" style="font-weight:700">${g.delta >= 0 ? '+' : ''}${fmtN(g.delta)}</span></div>`).join('') : '<div class="bd muted">Noch keine Kennzahlen eingetragen.</div>'}</div>
+      <div class="card"><div class="hd"><h3>Sonst noch</h3></div><div class="bd" style="display:grid;gap:8px"><div>✂️ Clips: <b>${r.clips.offen}</b> offen · <b>${r.clips.schnitt}</b> im Schnitt · <b>${r.clips.fertig}</b> fertig</div><div>💡 <b>${r.ideas}</b> neue Ideen · 📨 <b>${r.requests}</b> neue Anfragen</div>${r.deals_ending.length ? `<div style="color:var(--or)">⚠️ Deals enden bald: ${r.deals_ending.map((d) => `<b>${esc(d.partner)}</b> (${fmtD(d.end)})`).join(', ')}</div>` : ''}</div></div>
+    </div></div>`;
+}
+after.report = async () => { if (REP && Date.now() - REP.at < 30000) return; try { const d = await api('/report'); REP = { ...d, at: Date.now() }; if (view === 'report') render(); } catch (e) { fail(e); } };
+
+// ---- Integrationen
+const EVENTS = [['Freigabe', 'Beitrag wartet auf Freigabe'], ['Veröffentlicht', 'Beitrag veröffentlicht'], ['Kommentar', 'Neuer Kommentar an einem Beitrag'], ['Neuer Clip', 'Neuer Clip in der Queue'], ['Clip fertig', 'Clip fertig geschnitten'], ['News veröffentlicht', 'News online gestellt'], ['Neue Anfrage', 'Neue Anfrage über die Website'], ['Giveaway', 'Giveaway-Gewinner gezogen'], ['Wochenbericht', 'Wochenbericht (montags)']];
+function vInteg() {
+  const it = S.integrations || {}, ev = it.discord_events || {}, own = isOwner(), dis = own ? '' : 'disabled';
+  return ph('Integrationen', own ? 'Discord und Twitch verbinden.' : 'Nur Owner können Integrationen ändern.') +
+    `<div class="dgrid"><div class="dcol">
+      <div class="card"><div class="hd"><h3>Discord-Benachrichtigungen</h3>${it.discord ? '<span class="pill" style="color:var(--gr)"><i></i>Verbunden</span>' : '<span class="pill"><i></i>Nicht verbunden</span>'}</div><div class="bd" style="display:grid;gap:14px">
+        <label class="f">Webhook-URL <small>${it.discord ? 'gespeichert: ' + esc(it.discord_hint) + ' – leer lassen = behalten' : 'Discord → Kanal-Einstellungen → Integrationen → Webhooks → Neuer Webhook → URL kopieren'}</small><input id="iw" type="url" ${dis} placeholder="https://discord.com/api/webhooks/…"></label>
+        <div style="display:grid;gap:8px">${EVENTS.map(([k, l]) => `<label class="row" style="gap:12px"><span class="switch"><input type="checkbox" class="iev" data-k="${esc(k)}" ${ev[k] === false ? '' : 'checked'} ${dis}><span></span></span>${l}</label>`).join('')}</div>
+        ${own ? `<div class="row"><button class="btn p" data-act="integ-discord">${I.check}Speichern</button><button class="btn" data-act="integ-test" ${it.discord ? '' : 'disabled'}>${I.send}Test senden</button>${it.discord ? `<button class="btn ghost" data-act="integ-dclear">Trennen</button>` : ''}</div>` : ''}</div></div>
+    </div><div class="dcol">
+      <div class="card"><div class="hd"><h3>Twitch</h3>${it.twitch ? '<span class="pill" style="color:var(--gr)"><i></i>Verbunden</span>' : '<span class="pill"><i></i>Nicht verbunden</span>'}</div><div class="bd" style="display:grid;gap:14px">
+        <label class="f">Kanal<input id="tl" value="${esc(it.twitch_login || 'g_fragger')}" ${dis} maxlength="40"></label>
+        <div class="g2"><label class="f">Client-ID<input id="tc" value="${esc(it.twitch_client_id || '')}" ${dis} autocomplete="off"></label><label class="f">Client-Secret <small>${it.twitch ? 'gespeichert – leer = behalten' : ''}</small><input id="ts" type="password" ${dis} autocomplete="new-password"></label></div>
+        ${own ? `<div class="row"><button class="btn p" data-act="integ-twitch">${I.check}Speichern & prüfen</button>${it.twitch ? `<button class="btn ghost" data-act="integ-tclear">Trennen</button>` : ''}</div>` : ''}
+        <div id="twstat">${it.twitch ? twCard(TW) : ''}</div>
+        <details><summary class="muted" style="cursor:pointer">So bekommst du Client-ID und Secret</summary><ol style="margin:10px 0 0;padding-left:20px;color:var(--fg2);display:grid;gap:6px"><li><a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a> öffnen und mit dem Twitch-Konto anmelden (2FA bei Twitch muss an sein).</li><li><b>Register Your Application</b> → Name z. B. „G_Fragger Website“, OAuth Redirect URL: <code>http://localhost</code>, Kategorie: <b>Website Integration</b>, Client-Typ: <b>Confidential</b>.</li><li>Auf <b>Manage</b> → <b>Client-ID</b> kopieren → <b>New Secret</b> klicken und das Secret kopieren.</li><li>Beides hier eintragen und speichern.</li></ol></details>
+      </div></div>
+      <div class="card"><div class="hd"><h3>Wochenbericht</h3></div><div class="bd muted">Läuft automatisch jeden Montag um 8 Uhr (Winterzeit) und wird in Discord gepostet, wenn der Webhook verbunden und „Wochenbericht“ aktiv ist.</div></div>
+    </div></div>`;
+}
+after.integ = async () => { if (S.integrations?.twitch && !TW) { await getTW(); if (view === 'integ' && $('#twstat')) $('#twstat').innerHTML = twCard(TW); } };
+
+// ---- Kommentare im Beitrag-Editor
+function commentsHtml(pid) {
+  const L = S.comments.filter((c) => c.post_id === pid);
+  return `${L.length ? L.map((c) => `<div class="cm">${ava(c.created_by)}<div style="min-width:0;flex:1"><div><b>${esc(uname(c.created_by))}</b> <span class="muted" style="font-size:12px">${ago(c.created_at)}</span></div><p>${esc(c.text)}</p></div>${c.created_by === me().id || isAdmin() ? `<button type="button" class="btn sm icon ghost" data-cdel="${c.id}" title="Löschen">${I.trash}</button>` : ''}</div>`).join('') : '<div class="muted" style="font-size:13px">Noch keine Kommentare.</div>'}`;
+}
+function wireComments(d, pid) {
+  const box = $('#pcm', d); if (!box) return;
+  const redraw = () => { box.innerHTML = commentsHtml(pid); };
+  $('#pcadd', d).onclick = async () => { const t = $('#pctxt', d).value.trim(); if (!t) return; $('#pcadd', d).disabled = true; try { await api('/comments', { method: 'POST', body: { post_id: pid, text: t } }); $('#pctxt', d).value = ''; await load(true); redraw(); } catch (e) { fail(e); } $('#pcadd', d).disabled = false; };
+  $('#pctxt', d).onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); $('#pcadd', d).click(); } };
+  box.onclick = async (e) => { const b = e.target.closest('[data-cdel]'); if (!b) return; try { await api('/comments/' + b.dataset.cdel, { method: 'DELETE' }); await load(true); redraw(); } catch (er) { fail(er); } };
+}
+
+// ---- 2-Faktor
+function loadQR() { return window.QRCode ? Promise.resolve() : new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+async function twofaSetup() {
+  let d; try { d = await api('/me/2fa/setup', { method: 'POST' }); } catch (e) { return fail(e); }
+  const m = modal({ title: '2-Faktor-Login einrichten', text: 'Scanne den QR-Code mit einer Authenticator-App (z. B. Google Authenticator, Microsoft Authenticator, Authy) und gib den 6-stelligen Code ein.', ok: 'Aktivieren',
+    body: `<div style="display:grid;justify-items:center;gap:12px"><div id="qr" style="background:#fff;padding:12px;border-radius:12px;width:224px;height:224px;display:grid;place-items:center"></div><div class="muted" style="font-size:12.5px;text-align:center">Kein Scan möglich? Schlüssel manuell eingeben:<br><code style="font:600 13px var(--mono);color:var(--fg);word-break:break-all">${esc(d.secret.replace(/(.{4})/g, '$1 ').trim())}</code></div></div><label class="f">Code aus der App<input id="tfc" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="123 456" style="font:700 20px var(--mono);letter-spacing:.2em;text-align:center"></label>`,
+    onOk: async (mm) => { await api('/me/2fa/enable', { method: 'POST', body: { code: $('#tfc', mm).value } }); toast('2-Faktor-Login ist aktiv 🔒'); await load(); } });
+  try { await loadQR(); new window.QRCode($('#qr', m), { text: d.uri, width: 200, height: 200 }); } catch { $('#qr', m).innerHTML = '<span style="color:#333;font-size:13px;text-align:center">QR-Code konnte nicht geladen werden – nutze den Schlüssel unten.</span>'; }
+}
+function twofaOff() {
+  modal({ title: '2-Faktor-Login ausschalten?', text: 'Zur Sicherheit dein Passwort eingeben.', ok: 'Ausschalten', danger: true, body: `<label class="f">Passwort<input id="tfp" type="password" required autocomplete="current-password"></label>`,
+    onOk: async (m) => { await api('/me/2fa/disable', { method: 'POST', body: { password: $('#tfp', m).value } }); toast('2-Faktor-Login ausgeschaltet'); await load(); } });
+}
+
+// ---- Aktionen
+Object.assign(A, {
+  'clip-next': async (b) => { const c = S.clips.find((x) => x.id === +b.dataset.id); try { await api('/clips/' + c.id, { method: 'PUT', body: { status: b.dataset.v } }); if (b.dataset.v === 'fertig') { confetti(); toast('Clip fertig ✂️'); } await load(); } catch (e) { fail(e); } },
+  'clip-post': async (b) => { const c = S.clips.find((x) => x.id === +b.dataset.id); try { const link = vodLink(c);
+    const r = await api('/posts', { method: 'POST', body: { title: c.title, platform: 'TikTok', format: 'Clip', status: c.status === 'fertig' ? 'freigabe' : 'arbeit', caption: [c.note, link ? 'VOD: ' + link : ''].filter(Boolean).join('\n\n'), assignee_id: me().id, checklist: [true, true, c.status === 'fertig', false, false] } });
+    await api('/clips/' + c.id, { method: 'PUT', body: { post_id: r.item.id, status: c.status === 'offen' ? 'schnitt' : c.status } }); toast('Beitrag angelegt'); await load(); openPost(r.item.id); } catch (e) { fail(e); } },
+  'clip-del': async (b) => { const c = S.clips.find((x) => x.id === +b.dataset.id); if (!(await confirmDlg('Clip löschen?', c.title))) return; try { await api('/clips/' + c.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'stream-form': (b) => streamForm(b.dataset.id ? +b.dataset.id : null),
+  'stream-del': async (b) => { if (!(await confirmDlg('Eintrag löschen?', 'Der Stream wird aus dem Log entfernt.'))) return; try { await api('/streams/' + b.dataset.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'vod-import': (b) => { const g = TW?.game && TW.live ? TW.game : ''; streamForm(null, { date: b.dataset.date, title: b.dataset.title, duration_min: +b.dataset.min || '', game: S.meta.GAMES.find((x) => x === g) || '', highlights: '' }); },
+  'tw-refresh': async () => { await getTW(true); render(); },
+  'rank-form': (b) => rankForm(b.dataset.g),
+  'rank-del': async (b) => { if (!(await confirmDlg('Eintrag löschen?', 'Der Rang-Eintrag wird entfernt.'))) return; try { await api('/ranks/' + b.dataset.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'news-form': (b) => newsForm(b.dataset.id ? +b.dataset.id : null),
+  'news-pub': async (b) => { const n = S.news.find((x) => x.id === +b.dataset.id); try { await api('/news/' + n.id, { method: 'PUT', body: { published: !n.published } }); toast(n.published ? 'News offline' : 'News ist online 🎉'); await load(); } catch (e) { fail(e); } },
+  'news-pin': async (b) => { const n = S.news.find((x) => x.id === +b.dataset.id); try { await api('/news/' + n.id, { method: 'PUT', body: { pinned: !n.pinned } }); await load(); } catch (e) { fail(e); } },
+  'news-del': async (b) => { const n = S.news.find((x) => x.id === +b.dataset.id); if (!(await confirmDlg('News löschen?', n.title))) return; try { await api('/news/' + n.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'gw-form': (b) => gwForm(b.dataset.id ? +b.dataset.id : null),
+  'gw-del': async (b) => { const g = S.giveaways.find((x) => x.id === +b.dataset.id); if (!(await confirmDlg('Giveaway löschen?', `„${g.title}“ und alle Teilnehmer werden gelöscht.`))) return; try { await api('/giveaways/' + g.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'gw-toggle': async (b) => { const g = S.giveaways.find((x) => x.id === +b.dataset.id); try { await api('/giveaways/' + g.id, { method: 'PUT', body: { active: !g.active } }); await load(); } catch (e) { fail(e); } },
+  'gw-draw': async (b) => { const g = S.giveaways.find((x) => x.id === +b.dataset.id); if (g.winner && !(await confirmDlg('Neu ziehen?', `Aktueller Gewinner: ${g.winner}. Wirklich neu ziehen?`, 'Neu ziehen'))) return;
+    try { const r = await api(`/giveaways/${g.id}/draw`, { method: 'POST' }); confetti(); modal({ title: '🏆 Gewinner gezogen!', body: `<div style="text-align:center;padding:10px 0"><div class="muted">aus ${r.total} Teilnehmern</div><b style="font:900 36px var(--disp);color:var(--or)">${esc(r.winner)}</b></div>`, ok: 'Nice!', onOk: () => {} }); await load(true); } catch (e) { fail(e); } },
+  'gw-add': (b) => { modal({ title: 'Teilnehmer hinzufügen', body: `<label class="f">Twitch-Name<input id="en" required maxlength="40"></label>`, ok: 'Hinzufügen', onOk: async (m) => { await api('/entries', { method: 'POST', body: { giveaway_id: +b.dataset.id, name: $('#en', m).value } }); await load(); } }); },
+  'entry-del': async (b) => { try { await api('/entries/' + b.dataset.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'req-filter': (b) => { V.req = b.dataset.v; render(); },
+  'req-st': async (b) => { try { await api('/requests/' + b.dataset.id, { method: 'PUT', body: { status: b.dataset.v } }); await load(); } catch (e) { fail(e); } },
+  'req-del': async (b) => { if (!(await confirmDlg('Anfrage löschen?', 'Die Nachricht wird endgültig gelöscht.'))) return; try { await api('/requests/' + b.dataset.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'req-copy': (b) => navigator.clipboard.writeText(b.dataset.v).then(() => toast('E-Mail kopiert'), () => toast(b.dataset.v)),
+  folder: (b) => { V.folder = b.dataset.v; render(); },
+  'file-del': async (b) => { const f = S.files.find((x) => x.id === +b.dataset.id); if (!(await confirmDlg('Datei löschen?', f.name))) return; try { await api('/files/' + f.id, { method: 'DELETE' }); await load(); } catch (e) { fail(e); } },
+  'deal-form': (b) => dealForm(b.dataset.id ? +b.dataset.id : null, b.dataset.st),
+  'rep-copy': () => { if (!REP) return; navigator.clipboard.writeText(REP.text.replace(/\*\*/g, '')).then(() => toast('Bericht kopiert'), () => toast('Kopieren nicht möglich', { err: true })); },
+  'rep-send': async (b) => { b.disabled = true; try { await api('/report/send', { method: 'POST' }); toast('Bericht in Discord gepostet'); } catch (e) { fail(e); } b.disabled = false; },
+  'integ-discord': async (b) => { const body = { discord_events: Object.fromEntries($$('.iev').map((x) => [x.dataset.k, x.checked])) }; const w = $('#iw').value.trim(); if (w) body.discord_webhook = w;
+    b.disabled = true; try { await api('/integrations', { method: 'PUT', body }); toast('Discord gespeichert'); await load(); } catch (e) { fail(e); } b.disabled = false; },
+  'integ-dclear': async () => { if (!(await confirmDlg('Discord trennen?', 'Es werden keine Benachrichtigungen mehr gesendet.', 'Trennen'))) return; try { await api('/integrations', { method: 'PUT', body: { discord_webhook: '' } }); await load(); } catch (e) { fail(e); } },
+  'integ-test': async (b) => { b.disabled = true; try { await api('/integrations/test', { method: 'POST' }); toast('Testnachricht gesendet – schau in Discord'); } catch (e) { fail(e); } b.disabled = false; },
+  'integ-twitch': async (b) => { b.disabled = true; try { const r = await api('/integrations', { method: 'PUT', body: { twitch_login: $('#tl').value, twitch_client_id: $('#tc').value, twitch_client_secret: $('#ts').value } }); TW = r.twitch; twAt = Date.now(); toast(TW && !TW.error ? 'Twitch verbunden ✓' : 'Gespeichert – aber: ' + (TW?.error || 'keine Daten'), { err: !!TW?.error }); await load(); } catch (e) { fail(e); } b.disabled = false; },
+  'integ-tclear': async () => { if (!(await confirmDlg('Twitch trennen?', 'Client-ID und Secret werden gelöscht.', 'Trennen'))) return; try { await api('/integrations', { method: 'PUT', body: { clear_twitch: true } }); TW = null; await load(); } catch (e) { fail(e); } },
+  '2fa-on': () => twofaSetup(), '2fa-off': () => twofaOff()
+});
+
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S && TITLES[h] && h !== view) go(h); });
 
 boot();

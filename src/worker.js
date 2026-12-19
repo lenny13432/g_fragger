@@ -14,6 +14,8 @@ const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', member: 'Mitglied' };
 const PLATFORMS = ['TikTok', 'YouTube', 'Instagram', 'Twitch', 'X', 'Discord'];
 const FORMATS = ['Clip', 'Reel / Short', 'Video', 'Post', 'Story', 'Stream-Ankündigung'];
 const STATUSES = ['idee', 'arbeit', 'freigabe', 'geplant', 'live'];
+const GAMES = ['Rainbow Six Siege', 'EA Sports FC 27'];
+const DEAL_ST = ['anfrage', 'verhandlung', 'aktiv', 'erledigt', 'abgelehnt'];
 const COLORS = ['#a855f7', '#3fe3ff', '#ff5fd2', '#ffb020', '#3be8a0', '#ff5d6c', '#7c8bff'];
 
 // ---------------------------------------------------------------- Helfer
@@ -79,9 +81,24 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS clips (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, vod_url TEXT, timestamp TEXT, game TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'offen', post_id INTEGER, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, text TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS streams (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, game TEXT, title TEXT, duration_min INTEGER, peak INTEGER, avg INTEGER, new_followers INTEGER, highlights TEXT, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ranks (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, game TEXT NOT NULL, rank TEXT NOT NULL, points INTEGER, note TEXT, public INTEGER NOT NULL DEFAULT 1, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS news (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS deals (id INTEGER PRIMARY KEY AUTOINCREMENT, partner TEXT NOT NULL, kind TEXT, value TEXT, status TEXT NOT NULL DEFAULT 'anfrage', start TEXT, end TEXT, contact TEXT, note TEXT, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT, text TEXT, ends TEXT, active INTEGER NOT NULL DEFAULT 1, winner TEXT, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, name TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, kind TEXT, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'neu', created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, type TEXT, size INTEGER NOT NULL, folder TEXT, chunks INTEGER NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS file_chunks (file_id INTEGER NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file_id, idx))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS public_hits (ip_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_entries_g ON entries(giveaway_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_act_time ON activity(created_at)`)
   ]);
+  const cols = (await db.prepare('PRAGMA table_info(users)').all()).results.map((c) => c.name);
+  for (const [c, t] of [['totp_secret', 'TEXT'], ['totp_pending', 'TEXT'], ['totp_on', 'INTEGER NOT NULL DEFAULT 0']]) if (!cols.includes(c)) await db.prepare(`ALTER TABLE users ADD COLUMN ${c} ${t}`).run();
   schemaReady = true;
 }
 
@@ -127,7 +144,7 @@ async function currentUser(req, env) {
   const tok = cookieOf(req, COOKIE);
   if (!tok || !/^[a-f0-9]{64}$/.test(tok)) return null;
   const th = await sha256(tok);
-  const r = await env.DB.prepare(`SELECT u.id,u.name,u.display,u.role,u.title,u.color,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`).bind(th, now()).first();
+  const r = await env.DB.prepare(`SELECT u.id,u.name,u.display,u.role,u.title,u.color,u.active,u.totp_on,u.totp_secret,u.totp_pending FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`).bind(th, now()).first();
   if (!r || !r.active) return null;
   return r;
 }
@@ -139,7 +156,7 @@ async function requireUser(req, env, minRole = 'member') {
 }
 const log = (env, uid, action, detail = '') =>
   env.DB.prepare('INSERT INTO activity (user_id,action,detail,created_at) VALUES (?,?,?,?)').bind(uid, action, str(detail, 200), now()).run();
-const publicUser = (u) => ({ id: u.id, name: u.name, display: u.display || u.name, role: u.role, roleLabel: ROLE_LABEL[u.role], title: u.title || '', color: u.color || COLORS[0], active: !!u.active, last_login: u.last_login || null });
+const publicUser = (u) => ({ totp_on: !!u.totp_on, id: u.id, name: u.name, display: u.display || u.name, role: u.role, roleLabel: ROLE_LABEL[u.role], title: u.title || '', color: u.color || COLORS[0], active: !!u.active, last_login: u.last_login || null });
 
 // ---------------------------------------------------------------- Entitäten (CRUD)
 const V = {
@@ -149,6 +166,8 @@ const V = {
   time: () => (v) => { const s = str(v, 5); return isTime(s) ? s : null; },
   int: () => (v) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : null; },
   color: () => (v) => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : COLORS[0]),
+  bool: () => (v) => (v ? 1 : 0),
+  url: () => (v) => { const s = str(v, 400); return /^https:\/\//.test(s) ? s : ''; },
   checklist: () => (v) => JSON.stringify(Array.from({ length: 5 }, (_, i) => !!(Array.isArray(v) && v[i])))
 };
 const ENT = {
@@ -157,7 +176,16 @@ const ENT = {
   ideas: { label: 'Idee', name: 'text', fields: { text: V.text(200, true), platform: V.oneOf(PLATFORMS, 'TikTok') } },
   kpis: { label: 'Kennzahl', name: 'platform', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, platform: V.oneOf(PLATFORMS, 'TikTok'), followers: (v) => { const n = parseInt(v, 10); if (!(n >= 0)) throw new HttpError('Follower-Zahl fehlt.'); return Math.min(n, 1e9); }, views: V.int() } },
   templates: { label: 'Vorlage', name: 'name', fields: { name: V.text(60, true), text: V.text(2000, true) } },
-  notes: { label: 'Notiz', name: 'text', fields: { text: V.text(500, true), pinned: (v) => (v ? 1 : 0) } }
+  notes: { label: 'Notiz', name: 'text', fields: { text: V.text(500, true), pinned: (v) => (v ? 1 : 0) } },
+  clips: { label: 'Clip', name: 'title', fields: { title: V.text(140, true), vod_url: V.url(), timestamp: V.text(20), game: V.text(40), note: V.text(800), status: V.oneOf(['offen', 'schnitt', 'fertig'], 'offen'), post_id: V.int() } },
+  comments: { label: 'Kommentar', name: 'text', quiet: true, fields: { post_id: (v) => { const n = parseInt(v, 10); if (!(n > 0)) throw new HttpError('Beitrag fehlt.'); return n; }, text: V.text(1000, true) } },
+  streams: { label: 'Stream-Log', name: 'title', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, game: V.text(40), title: V.text(140), duration_min: V.int(), peak: V.int(), avg: V.int(), new_followers: V.int(), highlights: V.text(1500) } },
+  ranks: { label: 'Rang', name: 'rank', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, game: V.oneOf(GAMES, GAMES[0]), rank: V.text(40, true), points: V.int(), note: V.text(200), public: V.bool() } },
+  news: { label: 'News', name: 'title', stamps: true, fields: { title: V.text(120, true), text: V.text(4000, true), published: V.bool(), pinned: V.bool() } },
+  deals: { label: 'Deal', name: 'partner', fields: { partner: V.text(80, true), kind: V.text(60), value: V.text(60), status: V.oneOf(DEAL_ST, 'anfrage'), start: V.date(), end: V.date(), contact: V.text(160), note: V.text(1500) } },
+  giveaways: { label: 'Giveaway', name: 'title', fields: { title: V.text(100, true), prize: V.text(120), text: V.text(600), ends: V.date(), active: V.bool(), winner: V.text(60) } },
+  entries: { label: 'Teilnehmer', name: 'name', quiet: true, fields: { giveaway_id: (v) => { const n = parseInt(v, 10); if (!(n > 0)) throw new HttpError('Giveaway fehlt.'); return n; }, name: V.text(40, true) } },
+  requests: { label: 'Anfrage', name: 'name', noCreate: true, noOwner: true, fields: { status: V.oneOf(['neu', 'offen', 'erledigt'], 'offen') } }
 };
 function norm(row) {
   if (!row) return row;
@@ -174,12 +202,12 @@ function clean(ent, body, partial) {
 }
 async function createEnt(env, u, ent, body) {
   const spec = ENT[ent], d = clean(ent, body, false);
-  d.created_by = u.id; d.created_at = now(); if (spec.stamps) d.updated_at = d.created_at;
+  if (!spec.noOwner) d.created_by = u.id; d.created_at = now(); if (spec.stamps) d.updated_at = d.created_at;
   if (ent === 'ideas') d.votes = '[]';
   const keys = Object.keys(d);
   const r = await env.DB.prepare(`INSERT INTO ${ent} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => d[k])).run();
   const id = r.meta.last_row_id;
-  await log(env, u.id, `${spec.label} angelegt`, d[spec.name]);
+  if (!spec.quiet) await log(env, u.id, `${spec.label} angelegt`, d[spec.name]);
   return norm(await env.DB.prepare(`SELECT * FROM ${ent} WHERE id=?`).bind(id).first());
 }
 async function updateEnt(env, u, ent, id, body) {
@@ -191,7 +219,7 @@ async function updateEnt(env, u, ent, id, body) {
   if (keys.length) await env.DB.prepare(`UPDATE ${ent} SET ${keys.map((k) => k + '=?').join(',')} WHERE id=?`).bind(...keys.map((k) => d[k]), id).run();
   const next = await env.DB.prepare(`SELECT * FROM ${ent} WHERE id=?`).bind(id).first();
   if (ent === 'posts' && d.status && d.status !== cur.status) await log(env, u.id, 'Status geändert', `${next.title} → ${d.status}`);
-  else await log(env, u.id, `${spec.label} bearbeitet`, next[spec.name]);
+  else if (!spec.quiet) await log(env, u.id, `${spec.label} bearbeitet`, next[spec.name]);
   return norm(next);
 }
 async function deleteEnt(env, u, ent, id) {
@@ -199,12 +227,118 @@ async function deleteEnt(env, u, ent, id) {
   if (!cur) return null;
   await env.DB.prepare(`DELETE FROM ${ent} WHERE id=?`).bind(id).run();
   if (ent === 'campaigns') await env.DB.prepare('UPDATE posts SET campaign_id=NULL WHERE campaign_id=?').bind(id).run();
-  await log(env, u.id, `${spec.label} gelöscht`, cur[spec.name]);
+  if (ent === 'giveaways') await env.DB.prepare('DELETE FROM entries WHERE giveaway_id=?').bind(id).run();
+  if (ent === 'posts') await env.DB.prepare('DELETE FROM comments WHERE post_id=?').bind(id).run();
+  if (!spec.quiet) await log(env, u.id, `${spec.label} gelöscht`, cur[spec.name]);
   return cur;
 }
 
+// ---------------------------------------------------------------- Integrationen (Discord, Twitch)
+async function getInteg(env) {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key='integrations'").first();
+  try { return r ? JSON.parse(r.value) : {}; } catch { return {}; }
+}
+const mask = (s) => (s ? '••••' + String(s).slice(-4) : '');
+async function notify(env, ctx, { title, text = '', color = 0x8b3dff, url = '' }) {
+  const p = (async () => {
+    const i = await getInteg(env);
+    if (!/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(i.discord_webhook || '')) return;
+    if (i.discord_events && i.discord_events[title.split(':')[0]] === false) return;
+    await fetch(i.discord_webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'G_Fragger Team-Panel', embeds: [{ title: str(title, 240), description: str(text, 3500), color, url: url || undefined, timestamp: now() }] }) });
+  })().catch((e) => console.error('discord', e));
+  if (ctx?.waitUntil) ctx.waitUntil(p); else await p;
+}
+let twCache = null, twTok = null;
+async function twitch(env, force = false) {
+  const i = await getInteg(env);
+  if (!i.twitch_client_id || !i.twitch_client_secret) return null;
+  if (!force && twCache && Date.now() - twCache.t < 90000) return twCache.d;
+  try {
+    if (!twTok || twTok.exp < Date.now() + 60000 || twTok.id !== i.twitch_client_id) {
+      const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, client_secret: i.twitch_client_secret, grant_type: 'client_credentials' }) });
+      const j = await r.json();
+      if (!j.access_token) throw new Error('Twitch-Zugangsdaten falsch');
+      twTok = { tok: j.access_token, exp: Date.now() + j.expires_in * 1000, id: i.twitch_client_id };
+    }
+    const h = { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + twTok.tok };
+    const login = (i.twitch_login || 'g_fragger').toLowerCase();
+    const g = (u) => fetch('https://api.twitch.tv/helix/' + u, { headers: h }).then((r) => r.json());
+    const user = (await g('users?login=' + encodeURIComponent(login))).data?.[0];
+    if (!user) throw new Error('Kanal nicht gefunden');
+    const [st, vids, fol] = await Promise.all([g('streams?user_id=' + user.id), g(`videos?user_id=${user.id}&type=archive&first=8`), g('channels/followers?broadcaster_id=' + user.id).catch(() => ({}))]);
+    const s = st.data?.[0];
+    const d = { live: !!s, title: s?.title || '', game: s?.game_name || '', viewers: s?.viewer_count || 0, started_at: s?.started_at || null,
+      followers: typeof fol.total === 'number' ? fol.total : null, avatar: user.profile_image_url, login,
+      vods: (vids.data || []).map((v) => ({ id: v.id, title: v.title, url: v.url, duration: v.duration, created_at: v.created_at, views: v.view_count, thumb: (v.thumbnail_url || '').replace('%{width}', '320').replace('%{height}', '180') })) };
+    twCache = { t: Date.now(), d };
+    return d;
+  } catch (e) { const d = { error: e.message || 'Twitch nicht erreichbar' }; twCache = { t: Date.now() - 60000, d }; return d; }
+}
+
+// ---------------------------------------------------------------- 2-Faktor (TOTP)
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function b32enc(bytes) { let bits = 0, val = 0, out = ''; for (const b of bytes) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } } if (bits > 0) out += B32[(val << (5 - bits)) & 31]; return out; }
+function b32dec(s) { s = s.replace(/[\s=]/g, '').toUpperCase(); let bits = 0, val = 0; const out = []; for (const c of s) { const i = B32.indexOf(c); if (i < 0) continue; val = (val << 5) | i; bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } } return new Uint8Array(out); }
+async function totpAt(secret, step) {
+  const key = await crypto.subtle.importKey('raw', b32dec(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const buf = new ArrayBuffer(8); const dv = new DataView(buf); dv.setUint32(0, Math.floor(step / 2 ** 32)); dv.setUint32(4, step >>> 0);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, buf)); const o = sig[19] & 15;
+  return String((((sig[o] & 127) << 24) | (sig[o + 1] << 16) | (sig[o + 2] << 8) | sig[o + 3]) % 1e6).padStart(6, '0');
+}
+async function totpOk(secret, code) {
+  code = String(code || '').replace(/\s/g, ''); if (!/^\d{6}$/.test(code) || !secret) return false;
+  const t = Math.floor(Date.now() / 30000);
+  for (const d of [-1, 0, 1]) if (safeEqual(await totpAt(secret, t + d), code)) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------- Dateien (in D1, in Stücken)
+const CHUNK = 900 * 1024, MAX_FILE = 20 * 1024 * 1024;
+const SAFE_INLINE = /^(image\/(png|jpe?g|gif|webp|avif)|video\/(mp4|webm)|audio\/(mpeg|wav|ogg|mp4)|application\/pdf)$/;
+
+// ---------------------------------------------------------------- Wochenbericht
+async function buildReport(env) {
+  const since = new Date(Date.now() - 7 * 864e5), sIso = since.toISOString(), sDay = sIso.slice(0, 10), today = now().slice(0, 10);
+  const nextWeek = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const q = (sql, ...b) => env.DB.prepare(sql).bind(...b).all().then((r) => r.results);
+  const [published, planned, streams, kpis, clips, reqs, deals, ideas] = await Promise.all([
+    q("SELECT id,title,platform FROM posts WHERE status='live' AND updated_at>=? ORDER BY updated_at DESC", sIso),
+    q("SELECT id,title,platform,date,time,status FROM posts WHERE date>? AND date<=? ORDER BY date,time", today, nextWeek),
+    q('SELECT * FROM streams WHERE date>=? ORDER BY date', sDay),
+    q('SELECT * FROM kpis ORDER BY date'),
+    q("SELECT status FROM clips"),
+    q("SELECT id FROM requests WHERE created_at>=?", sIso),
+    q("SELECT partner,end FROM deals WHERE status='aktiv'"),
+    q("SELECT id FROM ideas WHERE created_at>=?", sIso)
+  ]);
+  const by = {}; kpis.forEach((k) => (by[k.platform] = by[k.platform] || []).push(k));
+  const growth = Object.entries(by).map(([p, a]) => { const last = a[a.length - 1]; const base = [...a].reverse().find((k) => k.date <= sDay) || a[0]; return { platform: p, followers: last.followers, delta: last.followers - base.followers }; });
+  const mins = streams.reduce((s, x) => s + (x.duration_min || 0), 0);
+  return {
+    from: sDay, to: today, published, planned,
+    streams: { count: streams.length, hours: Math.round(mins / 6) / 10, peak: Math.max(0, ...streams.map((x) => x.peak || 0)), new_followers: streams.reduce((s, x) => s + (x.new_followers || 0), 0), list: streams },
+    growth, clips: { offen: clips.filter((c) => c.status === 'offen').length, schnitt: clips.filter((c) => c.status === 'schnitt').length, fertig: clips.filter((c) => c.status === 'fertig').length },
+    requests: reqs.length, ideas: ideas.length, deals_ending: deals.filter((d) => d.end && d.end <= nextWeek && d.end >= today)
+  };
+}
+function reportText(r) {
+  const l = [`📅 **${r.from} bis ${r.to}**`, '', `✅ **${r.published.length}** Beiträge veröffentlicht`, `🗓️ **${r.planned.length}** Beiträge für die nächsten 7 Tage geplant`,
+    `🎮 **${r.streams.count}** Streams · ${r.streams.hours} Std. · Peak ${r.streams.peak} · +${r.streams.new_followers} Follower`,
+    `✂️ Clips: ${r.clips.offen} offen · ${r.clips.schnitt} im Schnitt · ${r.clips.fertig} fertig`, `💡 ${r.ideas} neue Ideen · 📨 ${r.requests} neue Anfragen`];
+  if (r.growth.length) l.push('', '📈 ' + r.growth.map((g) => `${g.platform}: ${g.followers} (${g.delta >= 0 ? '+' : ''}${g.delta})`).join(' · '));
+  if (r.deals_ending.length) l.push('', '⚠️ Deals enden bald: ' + r.deals_ending.map((d) => `${d.partner} (${d.end})`).join(', '));
+  return l.join('\n');
+}
+async function publicLimit(env, req, kind, max, minutes) {
+  const ipH = await sha256(clientIp(req) + '|pub|' + (env.SETUP_KEY || 'gf'));
+  const since = new Date(Date.now() - minutes * 60000).toISOString();
+  const r = await env.DB.prepare('SELECT COUNT(*) n FROM public_hits WHERE ip_hash=? AND kind=? AND at>?').bind(ipH, kind, since).first();
+  if (r.n >= max) throw new HttpError('Zu viele Anfragen. Bitte später nochmal.', 429);
+  await env.DB.batch([env.DB.prepare('INSERT INTO public_hits (ip_hash,kind,at) VALUES (?,?,?)').bind(ipH, kind, now()), env.DB.prepare('DELETE FROM public_hits WHERE at<?').bind(new Date(Date.now() - 864e5).toISOString())]);
+}
+
 // ---------------------------------------------------------------- Routen
-async function route(req, env, url) {
+async function route(req, env, url, ctx) {
   const p = url.pathname.replace(/\/+$/, ''), m = req.method;
   const seg = p.split('/').slice(2); // nach /api
   if (m !== 'GET' && m !== 'HEAD' && req.headers.get('X-GF') !== '1') throw new HttpError('Ungültige Anfrage.', 403);
@@ -213,7 +347,40 @@ async function route(req, env, url) {
   // ---- öffentlich
   if (p === '/api/public' && m === 'GET') {
     const [schedule, socials, team, announcement, about] = await Promise.all(['schedule', 'socials', 'team', 'announcement', 'about'].map((k) => getSetting(env.DB, k)));
-    return json({ schedule, socials, team, announcement: announcement.active ? announcement : null, about }, 200, { 'Cache-Control': 'public, max-age=60' });
+    const news = (await env.DB.prepare('SELECT id,title,text,pinned,created_at FROM news WHERE published=1 ORDER BY pinned DESC, created_at DESC LIMIT 6').all()).results;
+    const ranks = [];
+    for (const g of GAMES) { const r = await env.DB.prepare('SELECT game,rank,points,date FROM ranks WHERE public=1 AND game=? ORDER BY date DESC, id DESC LIMIT 1').bind(g).first(); if (r) ranks.push(r); }
+    const ga = await env.DB.prepare("SELECT id,title,prize,text,ends,winner FROM giveaways WHERE active=1 ORDER BY id DESC LIMIT 1").first();
+    if (ga) ga.entries = (await env.DB.prepare('SELECT COUNT(*) n FROM entries WHERE giveaway_id=?').bind(ga.id).first()).n;
+    const tw = await twitch(env);
+    const twitchPub = tw && !tw.error ? { live: tw.live, title: tw.title, game: tw.game, viewers: tw.viewers, followers: tw.followers } : null;
+    return json({ schedule, socials, team, announcement: announcement.active ? announcement : null, about, news, ranks, giveaway: ga || null, twitch: twitchPub }, 200, { 'Cache-Control': 'public, max-age=30' });
+  }
+  if (p === '/api/public/contact' && m === 'POST') {
+    const b = await readBody(req);
+    if (b.website) return json({ ok: true }); // Honeypot
+    const name = str(b.name, 80), email = str(b.email, 160), message = str(b.message, 3000), kind = str(b.kind, 40);
+    if (name.length < 2) throw new HttpError('Bitte gib deinen Namen an.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError('Bitte gib eine gültige E-Mail-Adresse an.');
+    if (message.length < 10) throw new HttpError('Die Nachricht ist zu kurz.');
+    await publicLimit(env, req, 'contact', 3, 60);
+    await env.DB.prepare('INSERT INTO requests (name,email,kind,message,status,created_at) VALUES (?,?,?,?,?,?)').bind(name, email, kind, message, 'neu', now()).run();
+    await notify(env, ctx, { title: 'Neue Anfrage: ' + (kind || 'Kontakt'), text: `**${name}** (${email})\n\n${message.slice(0, 600)}`, color: 0x3fe3ff });
+    return json({ ok: true });
+  }
+  if (p === '/api/public/giveaway' && m === 'POST') {
+    const b = await readBody(req);
+    if (b.website) return json({ ok: true });
+    const name = str(b.name, 40).replace(/^@/, '');
+    if (!/^[A-Za-z0-9_]{3,25}$/.test(name)) throw new HttpError('Bitte gib deinen Twitch-Namen an (3–25 Zeichen, nur Buchstaben, Zahlen, _).');
+    const ga = await env.DB.prepare('SELECT * FROM giveaways WHERE active=1 ORDER BY id DESC LIMIT 1').first();
+    if (!ga || ga.winner) throw new HttpError('Gerade läuft kein Giveaway.', 404);
+    if (ga.ends && ga.ends < now().slice(0, 10)) throw new HttpError('Das Giveaway ist schon vorbei.', 410);
+    await publicLimit(env, req, 'giveaway', 5, 60);
+    const dup = await env.DB.prepare('SELECT id FROM entries WHERE giveaway_id=? AND name=? COLLATE NOCASE').bind(ga.id, name).first();
+    if (dup) throw new HttpError('Mit diesem Namen bist du schon dabei. Viel Glück!', 409);
+    await env.DB.prepare('INSERT INTO entries (giveaway_id,name,created_at) VALUES (?,?,?)').bind(ga.id, name, now()).run();
+    return json({ ok: true });
   }
   if (p === '/api/setup' && m === 'GET') {
     const n = await env.DB.prepare('SELECT COUNT(*) n FROM users').first();
@@ -241,6 +408,10 @@ async function route(req, env, url) {
     if (!u || !u.active || !(await verifyPassword(String(b.password || ''), u.pass_hash))) {
       await env.DB.prepare('INSERT INTO login_fails (ip_hash,at) VALUES (?,?)').bind(ipH, now()).run();
       throw new HttpError('Name oder Passwort falsch.', 401);
+    }
+    if (u.totp_on) {
+      if (!b.code) return json({ need2fa: true });
+      if (!(await totpOk(u.totp_secret, b.code))) { await env.DB.prepare('INSERT INTO login_fails (ip_hash,at) VALUES (?,?)').bind(ipH, now()).run(); throw new HttpError('Der 2FA-Code stimmt nicht.', 401); }
     }
     const tok = [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, '0')).join('');
     const exp = new Date(Date.now() + SESSION_HOURS * 3600e3).toISOString();
@@ -277,8 +448,110 @@ async function route(req, env, url) {
     await log(env, u.id, 'Passwort geändert');
     return json({ ok: true });
   }
+  if (p === '/api/me/2fa/setup' && m === 'POST') {
+    const secret = b32enc(crypto.getRandomValues(new Uint8Array(20)));
+    await env.DB.prepare('UPDATE users SET totp_pending=? WHERE id=?').bind(secret, u.id).run();
+    const label = encodeURIComponent('G_Fragger Panel:' + u.name);
+    return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent('G_Fragger Panel')}&digits=6&period=30` });
+  }
+  if (p === '/api/me/2fa/enable' && m === 'POST') {
+    const b = await readBody(req);
+    if (!u.totp_pending || !(await totpOk(u.totp_pending, b.code))) throw new HttpError('Der Code stimmt nicht. Prüf die Uhrzeit am Handy und versuch es nochmal.');
+    await env.DB.prepare('UPDATE users SET totp_secret=totp_pending, totp_pending=NULL, totp_on=1 WHERE id=?').bind(u.id).run();
+    await log(env, u.id, '2-Faktor-Login aktiviert');
+    return json({ ok: true });
+  }
+  if (p === '/api/me/2fa/disable' && m === 'POST') {
+    const b = await readBody(req);
+    const row = await env.DB.prepare('SELECT pass_hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await verifyPassword(String(b.password || ''), row.pass_hash))) throw new HttpError('Passwort stimmt nicht.', 403);
+    await env.DB.prepare('UPDATE users SET totp_secret=NULL, totp_pending=NULL, totp_on=0 WHERE id=?').bind(u.id).run();
+    await log(env, u.id, '2-Faktor-Login deaktiviert');
+    return json({ ok: true });
+  }
+  if (p === '/api/twitch' && m === 'GET') return json({ twitch: await twitch(env, url.searchParams.has('fresh')) });
+  if (p === '/api/report' && m === 'GET') { const r = await buildReport(env); return json({ report: r, text: reportText(r) }); }
+  if (p === '/api/report/send' && m === 'POST') {
+    await requireUser(req, env, 'admin');
+    const r = await buildReport(env);
+    await notify(env, null, { title: 'Wochenbericht', text: reportText(r) });
+    return json({ ok: true });
+  }
+  if (p === '/api/integrations' && m === 'PUT') {
+    await requireUser(req, env, 'owner');
+    const b = await readBody(req), cur = await getInteg(env), next = { ...cur };
+    if ('discord_webhook' in b) { const w = str(b.discord_webhook, 300); if (w && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(w)) throw new HttpError('Das ist kein Discord-Webhook-Link.'); next.discord_webhook = w; }
+    if ('discord_events' in b && typeof b.discord_events === 'object') next.discord_events = Object.fromEntries(Object.entries(b.discord_events).map(([k, v]) => [str(k, 40), !!v]));
+    if ('twitch_client_id' in b) next.twitch_client_id = str(b.twitch_client_id, 80);
+    if ('twitch_client_secret' in b && b.twitch_client_secret) next.twitch_client_secret = str(b.twitch_client_secret, 120);
+    if ('twitch_login' in b) next.twitch_login = str(b.twitch_login, 40).replace(/^@/, '') || 'g_fragger';
+    if (b.clear_twitch) { delete next.twitch_client_id; delete next.twitch_client_secret; }
+    await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('integrations',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(JSON.stringify(next), now()).run();
+    twCache = null; twTok = null;
+    await log(env, u.id, 'Integrationen geändert');
+    return json({ ok: true, twitch: await twitch(env, true) });
+  }
+  if (p === '/api/integrations/test' && m === 'POST') {
+    await requireUser(req, env, 'owner');
+    const i = await getInteg(env);
+    if (!i.discord_webhook) throw new HttpError('Erst einen Webhook speichern.');
+    const r = await fetch(i.discord_webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'G_Fragger Team-Panel', embeds: [{ title: 'Test: Verbindung steht ✅', description: `Gesendet von ${u.display || u.name}`, color: 0x3be8a0 }] }) });
+    if (!r.ok) throw new HttpError('Discord hat den Webhook abgelehnt (' + r.status + ').');
+    return json({ ok: true });
+  }
+  // Dateien
+  if (p === '/api/files' && m === 'PUT') {
+    const name = str(url.searchParams.get('name'), 160).replace(/[\\/:*?"<>|]/g, '_') || 'datei';
+    const folder = str(url.searchParams.get('folder'), 40);
+    const type = str(req.headers.get('Content-Type'), 100) || 'application/octet-stream';
+    const len = parseInt(req.headers.get('Content-Length') || '0', 10);
+    if (len > MAX_FILE) throw new HttpError('Datei zu groß (max. 20 MB).', 413);
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (!buf.length) throw new HttpError('Leere Datei.');
+    if (buf.length > MAX_FILE) throw new HttpError('Datei zu groß (max. 20 MB).', 413);
+    const n = Math.ceil(buf.length / CHUNK);
+    const r = await env.DB.prepare('INSERT INTO files (name,type,size,folder,chunks,created_by,created_at) VALUES (?,?,?,?,?,?,?)').bind(name, type, buf.length, folder, n, u.id, now()).run();
+    const id = r.meta.last_row_id;
+    try { for (let i = 0; i < n; i++) await env.DB.prepare('INSERT INTO file_chunks (file_id,idx,data) VALUES (?,?,?)').bind(id, i, buf.slice(i * CHUNK, (i + 1) * CHUNK)).run(); }
+    catch (e) { await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id=?').bind(id), env.DB.prepare('DELETE FROM files WHERE id=?').bind(id)]); throw new HttpError('Upload fehlgeschlagen.', 500); }
+    await log(env, u.id, 'Datei hochgeladen', name);
+    return json({ ok: true, id });
+  }
+  if (seg[0] === 'files' && seg[1] && m === 'GET') {
+    const f = await env.DB.prepare('SELECT * FROM files WHERE id=?').bind(+seg[1]).first();
+    if (!f) throw new HttpError('Nicht gefunden.', 404);
+    const rows = (await env.DB.prepare('SELECT data FROM file_chunks WHERE file_id=? ORDER BY idx').bind(f.id).all()).results;
+    const out = new Uint8Array(f.size); let o = 0;
+    for (const r of rows) { const d = new Uint8Array(r.data); out.set(d, o); o += d.length; }
+    const inline = SAFE_INLINE.test(f.type) && !url.searchParams.has('dl');
+    return new Response(out, { headers: { 'Content-Type': inline ? f.type : 'application/octet-stream', 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox" } });
+  }
+  if (seg[0] === 'files' && seg[1] && m === 'DELETE') {
+    const f = await env.DB.prepare('SELECT * FROM files WHERE id=?').bind(+seg[1]).first();
+    if (f) { await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id=?').bind(f.id), env.DB.prepare('DELETE FROM files WHERE id=?').bind(f.id)]); await log(env, u.id, 'Datei gelöscht', f.name); }
+    return json({ ok: true });
+  }
+  // Giveaway: Gewinner ziehen
+  if (seg[0] === 'giveaways' && seg[2] === 'draw' && m === 'POST') {
+    const g = await env.DB.prepare('SELECT * FROM giveaways WHERE id=?').bind(+seg[1]).first();
+    if (!g) throw new HttpError('Nicht gefunden.', 404);
+    const es = (await env.DB.prepare('SELECT name FROM entries WHERE giveaway_id=?').bind(g.id).all()).results;
+    if (!es.length) throw new HttpError('Noch keine Teilnehmer.');
+    const pick = es[crypto.getRandomValues(new Uint32Array(1))[0] % es.length].name;
+    await env.DB.prepare('UPDATE giveaways SET winner=? WHERE id=?').bind(pick, g.id).run();
+    await log(env, u.id, 'Giveaway-Gewinner gezogen', `${g.title}: ${pick}`);
+    await notify(env, ctx, { title: 'Giveaway: Gewinner gezogen 🎉', text: `**${g.title}**\nGewinner: **${pick}** (aus ${es.length} Teilnehmern)`, color: 0xffb020 });
+    return json({ ok: true, winner: pick, total: es.length });
+  }
   if (p === '/api/bootstrap' && m === 'GET') {
     const q = (sql) => env.DB.prepare(sql).all().then((r) => r.results);
+    const [clips, comments, streams, ranks, news, deals, giveaways, entries, requests, files] = await Promise.all([
+      q('SELECT * FROM clips ORDER BY created_at DESC'), q('SELECT * FROM comments ORDER BY id'), q('SELECT * FROM streams ORDER BY date DESC, id DESC'),
+      q('SELECT * FROM ranks ORDER BY date DESC, id DESC'), q('SELECT * FROM news ORDER BY pinned DESC, created_at DESC'), q('SELECT * FROM deals ORDER BY created_at DESC'),
+      q('SELECT * FROM giveaways ORDER BY id DESC'), q('SELECT * FROM entries ORDER BY id'), q('SELECT * FROM requests ORDER BY id DESC LIMIT 300'), q('SELECT id,name,type,size,folder,created_by,created_at FROM files ORDER BY id DESC')
+    ]);
+    const integ = await getInteg(env);
+    const integrations = { discord: !!integ.discord_webhook, discord_hint: integ.discord_webhook ? mask(integ.discord_webhook) : '', discord_events: integ.discord_events || {}, twitch: !!(integ.twitch_client_id && integ.twitch_client_secret), twitch_client_id: u.role === 'owner' ? (integ.twitch_client_id || '') : '', twitch_login: integ.twitch_login || 'g_fragger' };
     const [posts, campaigns, ideas, kpis, templates, notes, users, activity] = await Promise.all([
       q('SELECT * FROM posts ORDER BY COALESCE(date,"9999"), COALESCE(time,"")'), q('SELECT * FROM campaigns ORDER BY created_at DESC'),
       q('SELECT * FROM ideas ORDER BY created_at DESC'), q('SELECT * FROM kpis ORDER BY date'), q('SELECT * FROM templates ORDER BY name'),
@@ -289,7 +562,7 @@ async function route(req, env, url) {
     for (const k of Object.keys(DEFAULTS)) settings[k] = await getSetting(env.DB, k);
     posts.forEach((x) => { try { x.checklist = JSON.parse(x.checklist || '[]'); } catch { x.checklist = []; } });
     ideas.forEach((x) => { try { x.votes = JSON.parse(x.votes || '[]'); } catch { x.votes = []; } });
-    return json({ me: publicUser(u), posts, campaigns, ideas, kpis, templates, notes, users: users.map(publicUser), activity, settings, meta: { PLATFORMS, FORMATS, STATUSES, COLORS, serverTime: now() } });
+    return json({ me: publicUser(u), posts, campaigns, ideas, kpis, templates, notes, users: users.map(publicUser), activity, settings, clips, comments, streams, ranks, news, deals, giveaways, entries, requests, files, integrations, meta: { PLATFORMS, FORMATS, STATUSES, COLORS, GAMES, DEAL_ST, serverTime: now() } });
   }
 
   // Einstellungen der Website (Admin+)
@@ -363,8 +636,28 @@ async function route(req, env, url) {
   // Allgemeines CRUD
   if (ENT[seg[0]]) {
     const ent = seg[0], id = seg[1] ? parseInt(seg[1], 10) : null;
-    if (m === 'POST' && !id) return json({ ok: true, item: await createEnt(env, u, ent, await readBody(req)) });
-    if (m === 'PUT' && id) return json({ ok: true, item: await updateEnt(env, u, ent, id, await readBody(req)) });
+    if (m === 'POST' && !id) {
+      if (ENT[ent].noCreate) throw new HttpError('Nicht erlaubt.', 405);
+      const item = await createEnt(env, u, ent, await readBody(req));
+      const who = u.display || u.name;
+      if (ent === 'clips') await notify(env, ctx, { title: 'Neuer Clip: ' + item.title, text: `${who} hat einen Clip in die Queue gelegt${item.timestamp ? ' · ' + item.timestamp : ''}${item.vod_url ? '\n' + item.vod_url : ''}`, color: 0xb48aff });
+      if (ent === 'news' && item.published) await notify(env, ctx, { title: 'News veröffentlicht: ' + item.title, text: item.text.slice(0, 400), color: 0x3be8a0 });
+      if (ent === 'posts' && item.status === 'freigabe') await notify(env, ctx, { title: 'Freigabe: ' + item.title, text: `${who} bittet um Freigabe (${item.platform})`, color: 0xff8a4c });
+      if (ent === 'comments') { const pst = await env.DB.prepare('SELECT title FROM posts WHERE id=?').bind(item.post_id).first(); await notify(env, ctx, { title: 'Kommentar: ' + (pst?.title || 'Beitrag'), text: `**${who}:** ${item.text.slice(0, 500)}`, color: 0x7c8bff }); }
+      return json({ ok: true, item });
+    }
+    if (m === 'PUT' && id) {
+      const before = await env.DB.prepare(`SELECT * FROM ${ent} WHERE id=?`).bind(id).first();
+      const item = await updateEnt(env, u, ent, id, await readBody(req));
+      const who = u.display || u.name;
+      if (ent === 'posts' && before && item.status !== before.status) {
+        if (item.status === 'freigabe') await notify(env, ctx, { title: 'Freigabe: ' + item.title, text: `${who} bittet um Freigabe (${item.platform})`, color: 0xff8a4c });
+        if (item.status === 'live') await notify(env, ctx, { title: 'Veröffentlicht: ' + item.title, text: `${who} hat den Beitrag auf ${item.platform} veröffentlicht 🎉`, color: 0x3be8a0 });
+      }
+      if (ent === 'news' && before && item.published && !before.published) await notify(env, ctx, { title: 'News veröffentlicht: ' + item.title, text: item.text.slice(0, 400), color: 0x3be8a0 });
+      if (ent === 'clips' && before && item.status === 'fertig' && before.status !== 'fertig') await notify(env, ctx, { title: 'Clip fertig: ' + item.title, text: `${who} hat den Clip fertig geschnitten ✂️`, color: 0x3be8a0 });
+      return json({ ok: true, item });
+    }
     if (m === 'DELETE' && id) return json({ ok: true, item: await deleteEnt(env, u, ent, id) });
   }
   throw new HttpError('Nicht gefunden.', 404);
@@ -376,7 +669,7 @@ export default {
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       try {
         if (!env.DB) throw new HttpError('Datenbank fehlt: In wrangler.toml die database_id eintragen.', 500);
-        return await route(request, env, url);
+        return await route(request, env, url, ctx);
       } catch (e) {
         const status = e instanceof HttpError ? e.status : 500;
         if (status === 500 && !(e instanceof HttpError)) console.error(e);
@@ -390,5 +683,12 @@ export default {
     h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (url.pathname.startsWith('/admin')) { h.set('X-Frame-Options', 'DENY'); h.set('Cache-Control', 'no-store'); }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  },
+  // Jeden Montag: Wochenbericht nach Discord (Zeitplan in wrangler.toml)
+  async scheduled(event, env, ctx) {
+    if (!env.DB) return;
+    await ensureSchema(env.DB);
+    const r = await buildReport(env);
+    ctx.waitUntil(notify(env, null, { title: 'Wochenbericht', text: reportText(r) }));
   }
 };
