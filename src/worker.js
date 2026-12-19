@@ -92,6 +92,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, kind TEXT, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'neu', created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, type TEXT, size INTEGER NOT NULL, folder TEXT, chunks INTEGER NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS file_chunks (file_id INTEGER NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file_id, idx))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS twitch_events (id INTEGER PRIMARY KEY AUTOINCREMENT, msg_id TEXT UNIQUE, type TEXT NOT NULL, user_name TEXT, data TEXT, created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS public_hits (ip_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_entries_g ON entries(giveaway_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date)`),
@@ -99,6 +100,10 @@ async function ensureSchema(db) {
   ]);
   const cols = (await db.prepare('PRAGMA table_info(users)').all()).results.map((c) => c.name);
   for (const [c, t] of [['totp_secret', 'TEXT'], ['totp_pending', 'TEXT'], ['totp_on', 'INTEGER NOT NULL DEFAULT 0']]) if (!cols.includes(c)) await db.prepare(`ALTER TABLE users ADD COLUMN ${c} ${t}`).run();
+  const scols = (await db.prepare('PRAGMA table_info(streams)').all()).results.map((c) => c.name);
+  for (const [c, t] of [['twitch_stream_id', 'TEXT'], ['started_at', 'TEXT'], ['ended_at', 'TEXT'], ['samples', 'INTEGER'], ['viewer_sum', 'INTEGER'], ['followers_start', 'INTEGER'], ['followers_end', 'INTEGER'], ['live', 'INTEGER NOT NULL DEFAULT 0'], ['auto', 'INTEGER NOT NULL DEFAULT 0'], ['vod_url', 'TEXT']]) if (!scols.includes(c)) await db.prepare(`ALTER TABLE streams ADD COLUMN ${c} ${t}`).run();
+  const ccols = (await db.prepare('PRAGMA table_info(clips)').all()).results.map((c) => c.name);
+  if (!ccols.includes('stream_id')) await db.prepare('ALTER TABLE clips ADD COLUMN stream_id INTEGER').run();
   schemaReady = true;
 }
 
@@ -177,7 +182,7 @@ const ENT = {
   kpis: { label: 'Kennzahl', name: 'platform', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, platform: V.oneOf(PLATFORMS, 'TikTok'), followers: (v) => { const n = parseInt(v, 10); if (!(n >= 0)) throw new HttpError('Follower-Zahl fehlt.'); return Math.min(n, 1e9); }, views: V.int() } },
   templates: { label: 'Vorlage', name: 'name', fields: { name: V.text(60, true), text: V.text(2000, true) } },
   notes: { label: 'Notiz', name: 'text', fields: { text: V.text(500, true), pinned: (v) => (v ? 1 : 0) } },
-  clips: { label: 'Clip', name: 'title', fields: { title: V.text(140, true), vod_url: V.url(), timestamp: V.text(20), game: V.text(40), note: V.text(800), status: V.oneOf(['offen', 'schnitt', 'fertig'], 'offen'), post_id: V.int() } },
+  clips: { label: 'Clip', name: 'title', fields: { title: V.text(140, true), vod_url: V.url(), timestamp: V.text(20), game: V.text(40), note: V.text(800), status: V.oneOf(['offen', 'schnitt', 'fertig'], 'offen'), post_id: V.int(), stream_id: V.int() } },
   comments: { label: 'Kommentar', name: 'text', quiet: true, fields: { post_id: (v) => { const n = parseInt(v, 10); if (!(n > 0)) throw new HttpError('Beitrag fehlt.'); return n; }, text: V.text(1000, true) } },
   streams: { label: 'Stream-Log', name: 'title', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, game: V.text(40), title: V.text(140), duration_min: V.int(), peak: V.int(), avg: V.int(), new_followers: V.int(), highlights: V.text(1500) } },
   ranks: { label: 'Rang', name: 'rank', fields: { date: (v) => { const s = str(v, 10); if (!isDate(s)) throw new HttpError('Datum fehlt.'); return s; }, game: V.oneOf(GAMES, GAMES[0]), rank: V.text(40, true), points: V.int(), note: V.text(200), public: V.bool() } },
@@ -249,30 +254,132 @@ async function notify(env, ctx, { title, text = '', color = 0x8b3dff, url = '' }
   if (ctx?.waitUntil) ctx.waitUntil(p); else await p;
 }
 let twCache = null, twTok = null;
+async function appToken(i) {
+  if (!twTok || twTok.exp < Date.now() + 60000 || twTok.id !== i.twitch_client_id) {
+    const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, client_secret: i.twitch_client_secret, grant_type: 'client_credentials' }) });
+    const j = await r.json();
+    if (!j.access_token) throw new Error('Twitch-Zugangsdaten falsch');
+    twTok = { tok: j.access_token, exp: Date.now() + j.expires_in * 1000, id: i.twitch_client_id };
+  }
+  return twTok.tok;
+}
 async function twitch(env, force = false) {
   const i = await getInteg(env);
   if (!i.twitch_client_id || !i.twitch_client_secret) return null;
   if (!force && twCache && Date.now() - twCache.t < 90000) return twCache.d;
   try {
-    if (!twTok || twTok.exp < Date.now() + 60000 || twTok.id !== i.twitch_client_id) {
-      const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, client_secret: i.twitch_client_secret, grant_type: 'client_credentials' }) });
-      const j = await r.json();
-      if (!j.access_token) throw new Error('Twitch-Zugangsdaten falsch');
-      twTok = { tok: j.access_token, exp: Date.now() + j.expires_in * 1000, id: i.twitch_client_id };
-    }
-    const h = { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + twTok.tok };
+    const h = { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + (await appToken(i)) };
     const login = (i.twitch_login || 'g_fragger').toLowerCase();
     const g = (u) => fetch('https://api.twitch.tv/helix/' + u, { headers: h }).then((r) => r.json());
     const user = (await g('users?login=' + encodeURIComponent(login))).data?.[0];
     if (!user) throw new Error('Kanal nicht gefunden');
     const [st, vids, fol] = await Promise.all([g('streams?user_id=' + user.id), g(`videos?user_id=${user.id}&type=archive&first=8`), g('channels/followers?broadcaster_id=' + user.id).catch(() => ({}))]);
     const s = st.data?.[0];
-    const d = { live: !!s, title: s?.title || '', game: s?.game_name || '', viewers: s?.viewer_count || 0, started_at: s?.started_at || null,
+    const d = { live: !!s, stream_id: s?.id || null, user_id: user.id, title: s?.title || '', game: s?.game_name || '', game_id: s?.game_id || '', viewers: s?.viewer_count || 0, started_at: s?.started_at || null,
       followers: typeof fol.total === 'number' ? fol.total : null, avatar: user.profile_image_url, login,
       vods: (vids.data || []).map((v) => ({ id: v.id, title: v.title, url: v.url, duration: v.duration, created_at: v.created_at, views: v.view_count, thumb: (v.thumbnail_url || '').replace('%{width}', '320').replace('%{height}', '180') })) };
     twCache = { t: Date.now(), d };
     return d;
   } catch (e) { const d = { error: e.message || 'Twitch nicht erreichbar' }; twCache = { t: Date.now() - 60000, d }; return d; }
+}
+
+// ---------------------------------------------------------------- Twitch: Broadcaster-Login, Aktionen, EventSub, Auto-Tracking
+const BC_SCOPES = ['channel:manage:broadcast', 'clips:edit', 'channel:manage:raids', 'channel:edit:commercial', 'moderator:read:followers', 'channel:read:subscriptions', 'bits:read', 'moderator:manage:shoutouts'];
+async function saveInteg(env, next) {
+  await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('integrations',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(JSON.stringify(next), now()).run();
+}
+async function bcToken(env) {
+  const i = await getInteg(env);
+  if (!i.bc_refresh || !i.twitch_client_id) throw new HttpError('G_Fragger hat Twitch noch nicht verbunden (Integrationen → Broadcaster verbinden).', 412);
+  if (i.bc_token && i.bc_exp > Date.now() + 60000) return { i, tok: i.bc_token };
+  const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, client_secret: i.twitch_client_secret, grant_type: 'refresh_token', refresh_token: i.bc_refresh }) });
+  const j = await r.json();
+  if (!j.access_token) { delete i.bc_token; delete i.bc_refresh; await saveInteg(env, i); throw new HttpError('Die Twitch-Verbindung ist abgelaufen – bitte neu verbinden.', 412); }
+  i.bc_token = j.access_token; i.bc_refresh = j.refresh_token || i.bc_refresh; i.bc_exp = Date.now() + (j.expires_in || 3600) * 1000;
+  await saveInteg(env, i);
+  return { i, tok: i.bc_token };
+}
+async function helixBC(env, path, { method = 'GET', body } = {}) {
+  const { i, tok } = await bcToken(env);
+  const r = await fetch('https://api.twitch.tv/helix/' + path, { method, headers: { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + tok, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text(); let j = {}; try { j = t ? JSON.parse(t) : {}; } catch {}
+  if (!r.ok) throw new HttpError('Twitch: ' + (j.message || r.statusText || r.status), r.status === 401 ? 412 : 400);
+  return j;
+}
+async function helixApp(env, path, { method = 'GET', body } = {}) {
+  const i = await getInteg(env);
+  const r = await fetch('https://api.twitch.tv/helix/' + path, { method, headers: { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + (await appToken(i)), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text(); let j = {}; try { j = t ? JSON.parse(t) : {}; } catch {}
+  if (!r.ok) throw new HttpError('Twitch: ' + (j.message || r.status), 400);
+  return j;
+}
+async function twUserId(env, login) {
+  const j = await helixApp(env, 'users?login=' + encodeURIComponent(String(login).replace(/^@/, '').trim().toLowerCase()));
+  const u = j.data?.[0]; if (!u) throw new HttpError('Kanal „' + login + '“ nicht gefunden.', 404);
+  return u;
+}
+async function setupEventSub(env) {
+  const i = await getInteg(env);
+  if (!i.bc_id || !i.site_origin || !/^https:/.test(i.site_origin)) return { ok: 0, fail: 0, skipped: true };
+  if (!i.es_secret) { i.es_secret = b32enc(crypto.getRandomValues(new Uint8Array(20))); await saveInteg(env, i); }
+  const cb = i.site_origin + '/api/twitch/eventsub';
+  try { const ex = await helixApp(env, 'eventsub/subscriptions'); for (const sub of ex.data || []) if (sub.transport?.callback === cb) await helixApp(env, 'eventsub/subscriptions?id=' + sub.id, { method: 'DELETE' }).catch(() => {}); } catch {}
+  const b = { broadcaster_user_id: i.bc_id };
+  const subs = [['channel.follow', '2', { ...b, moderator_user_id: i.bc_id }], ['channel.subscribe', '1', b], ['channel.subscription.gift', '1', b], ['channel.subscription.message', '1', b], ['channel.cheer', '1', b], ['channel.raid', '1', { to_broadcaster_user_id: i.bc_id }], ['stream.online', '1', b], ['stream.offline', '1', b]];
+  let ok = 0, fail = 0;
+  for (const [type, version, condition] of subs) {
+    try { await helixApp(env, 'eventsub/subscriptions', { method: 'POST', body: { type, version, condition, transport: { method: 'webhook', callback: cb, secret: i.es_secret } } }); ok++; } catch { fail++; }
+  }
+  return { ok, fail };
+}
+async function esVerify(req, secret, body) {
+  const id = req.headers.get('Twitch-Eventsub-Message-Id') || '', ts = req.headers.get('Twitch-Eventsub-Message-Timestamp') || '', sig = req.headers.get('Twitch-Eventsub-Message-Signature') || '';
+  if (!id || !ts || !sig || !secret) return false;
+  if (Math.abs(Date.now() - new Date(ts).getTime()) > 10 * 60000) return false;
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(id + ts + body)));
+  return safeEqual('sha256=' + [...mac].map((x) => x.toString(16).padStart(2, '0')).join(''), sig);
+}
+const mapGame = (g) => /rainbow\s*six/i.test(g || '') ? 'Rainbow Six Siege' : /(ea\s*sports\s*)?fc\s*2\d|fifa/i.test(g || '') ? 'EA Sports FC 27' : (g || '');
+const berlinDay = (d = new Date()) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+async function autoTrack(env, ctx) {
+  const i = await getInteg(env);
+  if (!i.twitch_client_id || i.auto_log === false) return;
+  const tw = await twitch(env, true);
+  if (!tw || tw.error) return;
+  const t = now();
+  // Follower als tägliche Kennzahl
+  if (tw.followers != null) {
+    const day = berlinDay();
+    const has = await env.DB.prepare("SELECT id FROM kpis WHERE platform='Twitch' AND date=?").bind(day).first();
+    if (has) await env.DB.prepare('UPDATE kpis SET followers=? WHERE id=?').bind(tw.followers, has.id).run();
+    else await env.DB.prepare("INSERT INTO kpis (date,platform,followers,views,created_by,created_at) VALUES (?,?,?,?,NULL,?)").bind(day, 'Twitch', tw.followers, null, t).run();
+  }
+  const open = (await env.DB.prepare('SELECT * FROM streams WHERE live=1').all()).results;
+  if (tw.live && tw.stream_id) {
+    for (const o of open) if (o.twitch_stream_id !== tw.stream_id) await finishStream(env, ctx, o, tw);
+    const row = await env.DB.prepare('SELECT * FROM streams WHERE twitch_stream_id=?').bind(tw.stream_id).first();
+    const dur = Math.max(0, Math.round((Date.now() - new Date(tw.started_at)) / 60000));
+    if (!row) {
+      await env.DB.prepare('INSERT INTO streams (date,game,title,duration_min,peak,avg,new_followers,highlights,created_by,created_at,twitch_stream_id,started_at,samples,viewer_sum,followers_start,live,auto) VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,1,1)')
+        .bind(berlinDay(tw.started_at), mapGame(tw.game), str(tw.title, 140), dur, tw.viewers, tw.viewers, 0, '', t, tw.stream_id, tw.started_at, 1, tw.viewers, tw.followers).run();
+      await notify(env, ctx, { title: 'Live: ' + tw.login + ' ist live! 🔴', text: `**${tw.title}**\n${tw.game}`, color: 0xff3b5c, url: 'https://www.twitch.tv/' + tw.login });
+    } else {
+      const samples = (row.samples || 0) + 1, sum = (row.viewer_sum || 0) + tw.viewers;
+      await env.DB.prepare('UPDATE streams SET duration_min=?, peak=MAX(COALESCE(peak,0),?), samples=?, viewer_sum=?, avg=?, game=?, title=?, new_followers=? WHERE id=?')
+        .bind(dur, tw.viewers, samples, sum, Math.round(sum / samples), mapGame(tw.game) || row.game, str(tw.title, 140) || row.title, tw.followers != null && row.followers_start != null ? Math.max(0, tw.followers - row.followers_start) : row.new_followers, row.id).run();
+    }
+  } else {
+    for (const o of open) await finishStream(env, ctx, o, tw);
+  }
+}
+async function finishStream(env, ctx, o, tw) {
+  const end = now(), dur = o.started_at ? Math.max(0, Math.round((Date.now() - new Date(o.started_at)) / 60000)) : o.duration_min;
+  const nf = tw.followers != null && o.followers_start != null ? Math.max(0, tw.followers - o.followers_start) : o.new_followers;
+  const vod = (tw.vods || []).find((v) => o.started_at && Math.abs(new Date(v.created_at) - new Date(o.started_at)) < 45 * 60000);
+  await env.DB.prepare('UPDATE streams SET live=0, ended_at=?, duration_min=?, followers_end=?, new_followers=?, vod_url=COALESCE(?,vod_url) WHERE id=?').bind(end, dur, tw.followers, nf, vod?.url || null, o.id).run();
+  if (vod) await env.DB.prepare("UPDATE clips SET vod_url=? WHERE stream_id=? AND (vod_url IS NULL OR vod_url='')").bind(vod.url, o.id).run();
+  await notify(env, ctx, { title: 'Live: Stream beendet', text: `**${o.title || 'Stream'}** · ${o.game || ''}\n⏱️ ${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, '0')} h · 👀 Peak ${o.peak || 0} · Ø ${o.avg || 0} · ➕ ${nf || 0} Follower${vod ? '\n' + vod.url : ''}`, color: 0x8b3dff });
 }
 
 // ---------------------------------------------------------------- 2-Faktor (TOTP)
@@ -341,8 +448,46 @@ async function publicLimit(env, req, kind, max, minutes) {
 async function route(req, env, url, ctx) {
   const p = url.pathname.replace(/\/+$/, ''), m = req.method;
   const seg = p.split('/').slice(2); // nach /api
-  if (m !== 'GET' && m !== 'HEAD' && req.headers.get('X-GF') !== '1') throw new HttpError('Ungültige Anfrage.', 403);
   await ensureSchema(env.DB);
+  // Twitch EventSub (von Twitch signiert)
+  if (p === '/api/twitch/eventsub' && m === 'POST') {
+    const body = await req.text(), i = await getInteg(env);
+    if (!(await esVerify(req, i.es_secret, body))) return new Response('bad signature', { status: 403 });
+    const j = JSON.parse(body), kind = req.headers.get('Twitch-Eventsub-Message-Type');
+    if (kind === 'webhook_callback_verification') return new Response(j.challenge, { headers: { 'Content-Type': 'text/plain' } });
+    if (kind === 'notification') {
+      const type = j.subscription?.type, e = j.event || {};
+      if (type === 'stream.online' || type === 'stream.offline') { ctx.waitUntil(new Promise((r) => setTimeout(r, type === 'stream.online' ? 20000 : 5000)).then(() => autoTrack(env, ctx)).catch(() => {})); return new Response('ok'); }
+      const name = e.user_name || e.from_broadcaster_user_name || (e.is_anonymous ? 'Anonym' : '');
+      try { await env.DB.prepare('INSERT INTO twitch_events (msg_id,type,user_name,data,created_at) VALUES (?,?,?,?,?)').bind(req.headers.get('Twitch-Eventsub-Message-Id'), type, name, JSON.stringify(e), now()).run(); } catch {}
+      await env.DB.prepare('DELETE FROM twitch_events WHERE id NOT IN (SELECT id FROM twitch_events ORDER BY id DESC LIMIT 500)').run();
+      const txt = { 'channel.raid': `🚀 **${name}** raidet mit ${e.viewers} Zuschauern!`, 'channel.subscribe': e.is_gift ? null : `⭐ **${name}** hat abonniert (Tier ${String(e.tier || '1000')[0]})`, 'channel.subscription.message': `⭐ **${name}** abonniert seit ${e.cumulative_months} Monaten${e.message?.text ? ': „' + e.message.text + '“' : ''}`, 'channel.subscription.gift': `🎁 **${name}** verschenkt ${e.total} Subs`, 'channel.cheer': `💎 **${name}** cheert ${e.bits} Bits${e.message ? ': „' + e.message + '“' : ''}` }[type];
+      if (txt) await notify(env, ctx, { title: 'Twitch-Event', text: txt, color: 0xa970ff });
+    }
+    return new Response('ok');
+  }
+  // Rückkehr vom Twitch-Login (ohne Session-Cookie, über state gesichert)
+  if (p === '/api/twitch/callback' && m === 'GET') {
+    const back = (msg) => Response.redirect(url.origin + '/admin/#integ?tw=' + encodeURIComponent(msg), 302);
+    const st = await env.DB.prepare("SELECT value FROM settings WHERE key='tw_state'").first();
+    let state = null; try { state = JSON.parse(st?.value || 'null'); } catch {}
+    if (!state || !safeEqual(state.state, url.searchParams.get('state') || '') || state.exp < Date.now()) return back('Sitzung abgelaufen – bitte nochmal verbinden.');
+    await env.DB.prepare("DELETE FROM settings WHERE key='tw_state'").run();
+    if (url.searchParams.get('error')) return back('Abgebrochen.');
+    const i = await getInteg(env);
+    const r = await fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, client_secret: i.twitch_client_secret, code: url.searchParams.get('code') || '', grant_type: 'authorization_code', redirect_uri: url.origin + '/api/twitch/callback' }) });
+    const j = await r.json();
+    if (!j.access_token) return back('Twitch hat die Anmeldung abgelehnt: ' + (j.message || 'unbekannt'));
+    const v = await (await fetch('https://id.twitch.tv/oauth2/validate', { headers: { Authorization: 'OAuth ' + j.access_token } })).json();
+    const want = (i.twitch_login || 'g_fragger').toLowerCase();
+    if ((v.login || '').toLowerCase() !== want) return back(`Falsches Konto (${v.login}). Bitte mit dem Twitch-Konto „${want}“ anmelden.`);
+    Object.assign(i, { bc_token: j.access_token, bc_refresh: j.refresh_token, bc_exp: Date.now() + j.expires_in * 1000, bc_id: v.user_id, bc_login: v.login, bc_scopes: v.scopes || [], site_origin: url.origin });
+    await saveInteg(env, i);
+    await log(env, state.uid, 'Twitch-Broadcaster verbunden', v.login);
+    const es = await setupEventSub(env);
+    return back(es.skipped ? 'ok' : `ok:${es.ok}/${es.ok + es.fail}`);
+  }
+  if (m !== 'GET' && m !== 'HEAD' && req.headers.get('X-GF') !== '1') throw new HttpError('Ungültige Anfrage.', 403);
 
   // ---- öffentlich
   if (p === '/api/public' && m === 'GET') {
@@ -470,6 +615,95 @@ async function route(req, env, url, ctx) {
     return json({ ok: true });
   }
   if (p === '/api/twitch' && m === 'GET') return json({ twitch: await twitch(env, url.searchParams.has('fresh')) });
+  if (p === '/api/twitch/connect' && m === 'GET') {
+    await requireUser(req, env, 'owner');
+    const i = await getInteg(env);
+    if (!i.twitch_client_id || !i.twitch_client_secret) throw new HttpError('Erst Client-ID und Secret speichern.');
+    const state = [...crypto.getRandomValues(new Uint8Array(24))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('tw_state',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(JSON.stringify({ state, uid: u.id, exp: Date.now() + 15 * 60000 }), now()).run();
+    const q = new URLSearchParams({ response_type: 'code', client_id: i.twitch_client_id, redirect_uri: url.origin + '/api/twitch/callback', scope: BC_SCOPES.join(' '), state, force_verify: 'true' });
+    return Response.redirect('https://id.twitch.tv/oauth2/authorize?' + q, 302);
+  }
+  if (p === '/api/twitch/manager' && m === 'GET') {
+    const i = await getInteg(env), tw = await twitch(env, url.searchParams.has('fresh'));
+    const out = { twitch: tw, connected: !!i.bc_refresh, bc_login: i.bc_login || '', channel: null, followers: [], events: [], session: null, auto_log: i.auto_log !== false };
+    out.events = (await env.DB.prepare('SELECT * FROM twitch_events ORDER BY id DESC LIMIT 60').all()).results.map((e) => { try { e.data = JSON.parse(e.data); } catch { e.data = {}; } return e; });
+    out.session = await env.DB.prepare('SELECT * FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
+    if (i.bc_refresh) {
+      try { out.channel = (await helixBC(env, 'channels?broadcaster_id=' + i.bc_id)).data?.[0] || null; } catch (e) { out.bc_error = e.message; }
+      try { out.followers = ((await helixBC(env, `channels/followers?broadcaster_id=${i.bc_id}&first=20`)).data || []).map((f) => ({ name: f.user_name, at: f.followed_at })); } catch {}
+    }
+    return json(out);
+  }
+  if (p === '/api/twitch/categories' && m === 'GET') {
+    const q = str(url.searchParams.get('q'), 60); if (q.length < 2) return json({ data: [] });
+    const j = await helixApp(env, 'search/categories?first=8&query=' + encodeURIComponent(q));
+    return json({ data: (j.data || []).map((c) => ({ id: c.id, name: c.name, img: (c.box_art_url || '').replace('52x72', '104x144') })) });
+  }
+  if (p === '/api/twitch/channel' && m === 'PUT') {
+    await requireUser(req, env, 'admin');
+    const b = await readBody(req), i = await getInteg(env), body = {};
+    if (b.title != null) { const t = str(b.title, 140); if (!t) throw new HttpError('Titel darf nicht leer sein.'); body.title = t; }
+    if (b.game_id) body.game_id = str(b.game_id, 20);
+    if (Array.isArray(b.tags)) body.tags = b.tags.map((x) => str(x, 25).replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 10);
+    await helixBC(env, 'channels?broadcaster_id=' + i.bc_id, { method: 'PATCH', body });
+    twCache = null;
+    await log(env, u.id, 'Stream-Info geändert', body.title || '');
+    return json({ ok: true });
+  }
+  if (p === '/api/twitch/marker' && m === 'POST') {
+    const b = await readBody(req), i = await getInteg(env);
+    const j = await helixBC(env, 'streams/markers', { method: 'POST', body: { user_id: i.bc_id, description: str(b.description, 140) } });
+    const mk = j.data?.[0];
+    if (b.toQueue) {
+      const tw = await twitch(env), sess = await env.DB.prepare('SELECT id FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
+      const sec = mk?.position_seconds || 0, ts = `${Math.floor(sec / 3600)}:${String(Math.floor(sec % 3600 / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      await createEnt(env, u, 'clips', { title: str(b.description, 140) || 'Marker', timestamp: ts, game: mapGame(tw?.game), note: b.note || '', stream_id: sess?.id || null });
+      await notify(env, ctx, { title: 'Neuer Clip: ' + (str(b.description, 140) || 'Marker'), text: `${u.display || u.name} hat im Stream einen Moment markiert (${ts})`, color: 0xb48aff });
+    }
+    return json({ ok: true, marker: mk });
+  }
+  if (p === '/api/twitch/clip' && m === 'POST') {
+    const b = await readBody(req), i = await getInteg(env);
+    const j = await helixBC(env, 'clips?broadcaster_id=' + i.bc_id, { method: 'POST' });
+    const c = j.data?.[0]; if (!c) throw new HttpError('Clip konnte nicht erstellt werden (ist der Stream live?).');
+    const link = 'https://clips.twitch.tv/' + c.id, tw = await twitch(env), sess = await env.DB.prepare('SELECT id FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
+    await createEnt(env, u, 'clips', { title: str(b.title, 140) || 'Twitch-Clip ' + new Date().toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' }), vod_url: link, game: mapGame(tw?.game), note: 'Bearbeiten: ' + c.edit_url, stream_id: sess?.id || null });
+    return json({ ok: true, url: link, edit_url: c.edit_url });
+  }
+  if (p === '/api/twitch/raid' && (m === 'POST' || m === 'DELETE')) {
+    await requireUser(req, env, 'admin');
+    const i = await getInteg(env);
+    if (m === 'DELETE') { await helixBC(env, 'raids?broadcaster_id=' + i.bc_id, { method: 'DELETE' }); return json({ ok: true }); }
+    const b = await readBody(req), t = await twUserId(env, b.to);
+    await helixBC(env, `raids?from_broadcaster_id=${i.bc_id}&to_broadcaster_id=${t.id}`, { method: 'POST' });
+    await log(env, u.id, 'Raid gestartet', t.display_name);
+    return json({ ok: true, to: t.display_name });
+  }
+  if (p === '/api/twitch/ad' && m === 'POST') {
+    await requireUser(req, env, 'admin');
+    const b = await readBody(req), i = await getInteg(env), len = [30, 60, 90, 120, 150, 180].includes(+b.length) ? +b.length : 30;
+    const j = await helixBC(env, 'channels/commercial', { method: 'POST', body: { broadcaster_id: i.bc_id, length: len } });
+    return json({ ok: true, data: j.data?.[0] });
+  }
+  if (p === '/api/twitch/shoutout' && m === 'POST') {
+    await requireUser(req, env, 'admin');
+    const b = await readBody(req), i = await getInteg(env), t = await twUserId(env, b.to);
+    await helixBC(env, `chat/shoutouts?from_broadcaster_id=${i.bc_id}&to_broadcaster_id=${t.id}&moderator_id=${i.bc_id}`, { method: 'POST' });
+    return json({ ok: true, to: t.display_name });
+  }
+  if (p === '/api/twitch/eventsub-setup' && m === 'POST') { await requireUser(req, env, 'owner'); const r = await setupEventSub(env); return json({ ok: true, ...r }); }
+  if (p === '/api/twitch/track' && m === 'POST') { await autoTrack(env, ctx); return json({ ok: true }); }
+  if (p === '/api/twitch/disconnect' && m === 'POST') {
+    await requireUser(req, env, 'owner');
+    const i = await getInteg(env);
+    try { const ex = await helixApp(env, 'eventsub/subscriptions'); for (const sub of ex.data || []) if (sub.transport?.callback?.endsWith('/api/twitch/eventsub')) await helixApp(env, 'eventsub/subscriptions?id=' + sub.id, { method: 'DELETE' }).catch(() => {}); } catch {}
+    if (i.bc_token) await fetch('https://id.twitch.tv/oauth2/revoke', { method: 'POST', body: new URLSearchParams({ client_id: i.twitch_client_id, token: i.bc_token }) }).catch(() => {});
+    for (const k of ['bc_token', 'bc_refresh', 'bc_exp', 'bc_id', 'bc_login', 'bc_scopes']) delete i[k];
+    await saveInteg(env, i);
+    await log(env, u.id, 'Twitch-Broadcaster getrennt');
+    return json({ ok: true });
+  }
   if (p === '/api/report' && m === 'GET') { const r = await buildReport(env); return json({ report: r, text: reportText(r) }); }
   if (p === '/api/report/send' && m === 'POST') {
     await requireUser(req, env, 'admin');
@@ -485,8 +719,9 @@ async function route(req, env, url, ctx) {
     if ('twitch_client_id' in b) next.twitch_client_id = str(b.twitch_client_id, 80);
     if ('twitch_client_secret' in b && b.twitch_client_secret) next.twitch_client_secret = str(b.twitch_client_secret, 120);
     if ('twitch_login' in b) next.twitch_login = str(b.twitch_login, 40).replace(/^@/, '') || 'g_fragger';
-    if (b.clear_twitch) { delete next.twitch_client_id; delete next.twitch_client_secret; }
-    await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('integrations',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(JSON.stringify(next), now()).run();
+    if ('auto_log' in b) next.auto_log = !!b.auto_log;
+    if (b.clear_twitch) { for (const k of ['twitch_client_id', 'twitch_client_secret', 'bc_token', 'bc_refresh', 'bc_exp', 'bc_id', 'bc_login', 'bc_scopes']) delete next[k]; }
+    await saveInteg(env, next);
     twCache = null; twTok = null;
     await log(env, u.id, 'Integrationen geändert');
     return json({ ok: true, twitch: await twitch(env, true) });
@@ -551,7 +786,7 @@ async function route(req, env, url, ctx) {
       q('SELECT * FROM giveaways ORDER BY id DESC'), q('SELECT * FROM entries ORDER BY id'), q('SELECT * FROM requests ORDER BY id DESC LIMIT 300'), q('SELECT id,name,type,size,folder,created_by,created_at FROM files ORDER BY id DESC')
     ]);
     const integ = await getInteg(env);
-    const integrations = { discord: !!integ.discord_webhook, discord_hint: integ.discord_webhook ? mask(integ.discord_webhook) : '', discord_events: integ.discord_events || {}, twitch: !!(integ.twitch_client_id && integ.twitch_client_secret), twitch_client_id: u.role === 'owner' ? (integ.twitch_client_id || '') : '', twitch_login: integ.twitch_login || 'g_fragger' };
+    const integrations = { discord: !!integ.discord_webhook, discord_hint: integ.discord_webhook ? mask(integ.discord_webhook) : '', discord_events: integ.discord_events || {}, twitch: !!(integ.twitch_client_id && integ.twitch_client_secret), twitch_client_id: u.role === 'owner' ? (integ.twitch_client_id || '') : '', twitch_login: integ.twitch_login || 'g_fragger', bc_connected: !!integ.bc_refresh, bc_login: integ.bc_login || '', auto_log: integ.auto_log !== false, eventsub: !!integ.es_secret && !!integ.bc_id };
     const [posts, campaigns, ideas, kpis, templates, notes, users, activity] = await Promise.all([
       q('SELECT * FROM posts ORDER BY COALESCE(date,"9999"), COALESCE(time,"")'), q('SELECT * FROM campaigns ORDER BY created_at DESC'),
       q('SELECT * FROM ideas ORDER BY created_at DESC'), q('SELECT * FROM kpis ORDER BY date'), q('SELECT * FROM templates ORDER BY name'),
@@ -688,7 +923,11 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
     await ensureSchema(env.DB);
-    const r = await buildReport(env);
-    ctx.waitUntil(notify(env, null, { title: 'Wochenbericht', text: reportText(r) }));
+    if (event.cron === '0 7 * * 1') {
+      const r = await buildReport(env);
+      ctx.waitUntil(notify(env, null, { title: 'Wochenbericht', text: reportText(r) }));
+    } else {
+      ctx.waitUntil(autoTrack(env, ctx).catch((e) => console.error('autoTrack', e)));
+    }
   }
 };

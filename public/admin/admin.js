@@ -196,7 +196,7 @@ function showSetup(keySet) {
 const NAV = [
   ['Übersicht', [['dash', 'Dashboard'], ['report', 'Wochenbericht']]],
   ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
-  ['Stream', [['onair', 'On Air'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
+  ['Stream', [['onair', 'Stream-Manager'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
   ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen']]],
   ['Business & Tools', [['deals', 'Sponsoren & Deals'], ['kpi', 'Kennzahlen'], ['files', 'Dateien'], ['tpl', 'Hashtags & Vorlagen']]],
   ['Verwaltung', [['web', 'Website', 'admin'], ['integ', 'Integrationen', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
@@ -220,7 +220,9 @@ function renderShell() {
     { label: 'Website öffnen', icon: I.ext, run: () => window.open('/', '_blank', 'noopener') },
     '-', { label: 'Ausloggen', icon: I.out, run: logout }
   ]);
-  const h = location.hash.slice(1); if (TITLES[h]) view = h;
+  const [h, q] = location.hash.slice(1).split('?'); if (TITLES[h]) view = h;
+  const tw = new URLSearchParams(q || '').get('tw');
+  if (tw) { history.replaceState(null, '', '#' + view); setTimeout(() => tw.startsWith('ok') ? (toast('Twitch verbunden ✓' + (tw.includes(':') ? ` · Live-Events: ${tw.split(':')[1]}` : '')), confetti()) : toast(tw, { err: true }), 400); }
 }
 function renderNav() {
   const cnt = { board: S.posts.filter((p) => p.status !== 'live').length, ideas: S.ideas.length, camps: S.campaigns.length, tpl: S.templates.length, clips: S.clips.filter((c) => c.status !== 'fertig').length, news: S.news.length, gw: S.giveaways.filter((g) => g.active).length, files: S.files.length, deals: S.deals.filter((d) => ['anfrage', 'verhandlung', 'aktiv'].includes(d.status)).length };
@@ -237,7 +239,7 @@ async function logout() { try { await api('/logout', { method: 'POST' }); } catc
 // ------------------------------------------------------------------ Render
 function render() {
   if (!S || !$('#content')) return;
-  if (view === 'onair' && $('#oaplayer')) { renderNav(); $('#oainfo').innerHTML = onairInfo(); return; }
+  if (view === 'onair' && $('#oaplayer')) { mgrUpdate(); return; }
   renderNav();
   const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg }[view] || vDash;
   const keepFocus = document.activeElement?.id;
@@ -702,42 +704,117 @@ function twCard(t, full = false) {
   return `<div class="card"><div class="bd">${head}</div>${vods ? `<div class="hd" style="border-top:1px solid var(--line)"><h3>Letzte VODs</h3><button class="btn sm ghost" data-act="tw-refresh">Aktualisieren</button></div><div class="vods">${vods}</div>` : ''}</div>`;
 }
 
-// ---- On Air (Live-Player + Chat)
+// ---- Stream-Manager (wie Twitch, mit echten Aktionen)
 const host = () => encodeURIComponent(location.hostname || 'localhost');
 const chan = () => (TW?.login || S.integrations?.twitch_login || 'g_fragger').toLowerCase();
-function uptime() { if (!TW?.live || !TW.started_at) return ''; const s = Math.max(0, Math.floor((Date.now() - new Date(TW.started_at)) / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; }
-function liveBanner() {
-  return `<div class="card bd row live-b" style="justify-content:space-between"><div class="row" style="gap:14px">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:48px;height:48px;border-radius:50%;box-shadow:0 0 0 2px #ff3b5c">` : ''}<div><div class="row" style="gap:8px"><span class="pill" style="color:#ff5d6c;border-color:#ff5d6c55;background:#ff5d6c14"><i></i>LIVE</span><b>${esc(TW.login)} ist gerade live</b></div><div class="muted" style="font-size:13px">${esc(TW.game)} · ${fmtN(TW.viewers)} Zuschauer · „${esc(TW.title)}“</div></div></div><button class="btn p" data-nav="onair">${I.play}Zum Stream</button></div>`;
+let MGR = null, mgrAt = 0;
+async function getMGR(fresh = false) {
+  if (!S.integrations?.twitch) return null;
+  try { MGR = await api('/twitch/manager' + (fresh ? '?fresh=1' : '')); mgrAt = Date.now(); if (MGR.twitch && !MGR.twitch.error) { TW = MGR.twitch; twAt = Date.now(); } } catch (e) { MGR = { error: e.message }; }
+  return MGR;
 }
-function onairInfo() {
-  if (!S.integrations?.twitch) return twCard(null);
-  if (!TW) return '<div class="card bd row"><span class="spin"></span><span class="muted">Lade Twitch …</span></div>';
-  if (TW.error) return twCard(TW);
-  const st = (l, v, c = '') => `<div class="oas"><small>${l}</small><b style="${c}">${v}</b></div>`;
-  return `<div class="card oainfo"><div class="row" style="gap:14px;min-width:0;flex:1">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:52px;height:52px;border-radius:50%;box-shadow:0 0 0 3px ${TW.live ? '#ff3b5c' : 'var(--line2)'}">` : ''}<div style="min-width:0"><div class="row" style="gap:8px">${TW.live ? '<span class="pill onair"><i></i>ON AIR</span>' : '<span class="pill"><i></i>Offline</span>'}<b style="font-size:16px">twitch.tv/${esc(TW.login)}</b></div><div class="muted" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${TW.live ? `„${esc(TW.title)}“` : 'Gerade nicht live – der Player zeigt die Offline-Seite.'}</div></div></div>
-    <div class="oastats">${TW.live ? st('Spiel', esc(TW.game || '–')) + st('Zuschauer', fmtN(TW.viewers), 'color:#ff7a8a') + st('Live seit', `<span id="oaup">${uptime()}</span>`) : ''}${TW.followers != null ? st('Follower', fmtN(TW.followers)) : ''}</div>
-    <div class="row" style="gap:8px">${TW.live ? `<button class="btn p" data-act="oa-mark" title="Aktuelle Stelle als Clip in die Queue legen">${I.clips}Moment markieren</button>` : ''}<a class="btn" href="https://www.twitch.tv/${esc(TW.login)}" target="_blank" rel="noopener">${I.ext}Twitch</a></div></div>`;
+function uptime() { if (!TW?.live || !TW.started_at) return '0:00:00'; const s = Math.max(0, Math.floor((Date.now() - new Date(TW.started_at)) / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; }
+function liveBanner() {
+  return `<div class="card bd row live-b" style="justify-content:space-between"><div class="row" style="gap:14px">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:48px;height:48px;border-radius:50%;box-shadow:0 0 0 2px #ff3b5c">` : ''}<div><div class="row" style="gap:8px"><span class="pill onair"><i></i>LIVE</span><b>${esc(TW.login)} ist gerade live</b></div><div class="muted" style="font-size:13px">${esc(TW.game)} · ${fmtN(TW.viewers)} Zuschauer · „${esc(TW.title)}“</div></div></div><button class="btn p" data-nav="onair">${I.onair}Stream-Manager</button></div>`;
+}
+const canBC = () => !!MGR?.connected;
+function mgrTop() {
+  const t = TW, sess = MGR?.session, live = !!t?.live;
+  const box = (v, l, cls = '') => `<div class="mt ${cls}"><b>${v}</b><small>${l}</small></div>`;
+  return `${box(`<span id="oaup">${uptime()}</span>`, 'Sitzung')}${box(live ? fmtN(t.viewers) : '0', 'Zuschauer', live ? 'red' : '')}${box(t?.followers != null ? fmtN(t.followers) : '–', sess?.new_followers ? `Follower <em>+${sess.new_followers}</em>` : 'Follower')}${box(sess?.peak != null ? fmtN(sess.peak) : '–', 'Peak')}${box(sess?.avg != null ? fmtN(sess.avg) : '–', 'Ø Zuschauer')}
+    <div class="mt st ${live ? 'on' : ''}"><b>${live ? '● LIVE' : 'Offline'}</b><small>${live ? esc(t.game || '') : 'Twitch'}</small></div>
+    <div class="mt"><b style="font-size:14px">${MGR?.auto_log === false ? 'Aus' : '✓ Auto-Log'}</b><small>${MGR?.auto_log === false ? 'Stream-Log manuell' : 'alle 5 Min.'}</small></div>`;
+}
+function mgrInfo() {
+  const c = MGR?.channel, t = TW;
+  const title = c?.title || t?.title || '–', game = c?.game_name || t?.game || '–', tags = c?.tags || [];
+  return `<div class="card"><div class="hd"><h3>Stream-Info</h3>${canBC() && isAdmin() ? `<button class="btn sm" data-act="m-info">${I.edit}Bearbeiten</button>` : ''}</div><div class="bd" style="display:grid;gap:8px"><b style="font-size:15px;line-height:1.4">${esc(title)}</b><div class="row" style="gap:6px">${gamePill(mapG(game)) || `<span class="pill">${esc(game)}</span>`}${tags.slice(0, 8).map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>${!canBC() ? '<small class="muted">Titel/Kategorie ändern geht, sobald G_Fragger Twitch verbunden hat.</small>' : ''}</div></div>`;
+}
+const mapG = (g) => /rainbow\s*six/i.test(g || '') ? 'Rainbow Six Siege' : /fc\s*2\d|fifa/i.test(g || '') ? 'EA Sports FC 27' : g;
+function mgrActions() {
+  const a = canBC(), ad = isAdmin(), live = !!TW?.live;
+  const tile = (act, icon, label, color, on = true, hint = '') => `<button class="qa" style="--c:${color}" data-act="${act}" ${on ? '' : 'disabled'} title="${esc(hint)}">${icon}<span>${label}</span></button>`;
+  return `<div class="card"><div class="hd"><h3>Schnelle Aktionen</h3>${!a ? '<small style="color:var(--or)">Twitch-Freigabe fehlt</small>' : ''}</div><div class="bd"><div class="qas">
+    ${tile('m-info', I.edit, 'Stream-Info bearbeiten', '#9147ff', a && ad, 'Titel, Kategorie, Tags')}
+    ${tile('m-marker', I.pin, 'Marker setzen', '#ff5fd2', a && live, 'Markiert die Stelle im VOD + Clip-Queue')}
+    ${tile('m-clip', I.clips, 'Clip erstellen', '#3fe3ff', a && live, 'Erstellt einen echten Twitch-Clip')}
+    ${tile('m-raid', I.right, 'Kanal raiden', '#ff8a4c', a && ad && live)}
+    ${tile('m-ad', I.live, 'Werbung schalten', '#ffb020', a && ad && live)}
+    ${tile('m-so', I.up, 'Shoutout', '#3be8a0', a && ad && live)}
+    ${tile('oa-mark', I.fire, 'Moment → Clip-Queue', '#b48aff', live, 'Ohne Twitch-Freigabe: nur Zeitstempel')}
+    <a class="qa" style="--c:#7c8bff" href="https://dashboard.twitch.tv/u/${esc(chan())}/stream-manager" target="_blank" rel="noopener">${I.ext}<span>Twitch-Dashboard</span></a>
+  </div>${!a ? `<div class="cta-bc">${I.shield}<div><b>Für Titel, Clips, Marker, Raids & Live-Events</b><span>muss G_Fragger einmal Twitch verbinden.</span></div>${isOwner() ? `<button class="btn sm p" data-nav="integ">Einrichten</button>` : ''}</div>` : ''}</div></div>`;
+}
+let FEEDF = 'all';
+function mgrFeed() {
+  const ev = (MGR?.events || []).filter((e) => !(e.type === 'channel.subscribe' && e.data?.is_gift));
+  const follows = (MGR?.followers || []).map((f) => ({ type: 'channel.follow', user_name: f.name, created_at: f.at, data: {} }));
+  const seen = new Set(), all = [...ev, ...follows].filter((e) => { const k = e.type + e.user_name + String(e.created_at).slice(0, 15); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const K = { 'channel.follow': ['follow', '❤️', 'folgt jetzt', '#ff5fd2'], 'channel.subscribe': ['sub', '⭐', 'hat abonniert', '#a970ff'], 'channel.subscription.message': ['sub', '⭐', 'Resub', '#a970ff'], 'channel.subscription.gift': ['sub', '🎁', 'verschenkt Subs', '#a970ff'], 'channel.cheer': ['bits', '💎', 'Bits', '#3fe3ff'], 'channel.raid': ['raid', '🚀', 'Raid', '#ff8a4c'] };
+  const L = all.filter((e) => FEEDF === 'all' || K[e.type]?.[0] === FEEDF).slice(0, 60);
+  const detail = (e) => { const d = e.data || {};
+    if (e.type === 'channel.subscribe') return `Tier ${String(d.tier || '1000')[0]}`;
+    if (e.type === 'channel.subscription.message') return `${d.cumulative_months} Monate${d.message?.text ? ' · „' + esc(d.message.text) + '“' : ''}`;
+    if (e.type === 'channel.subscription.gift') return `${d.total} Subs verschenkt`;
+    if (e.type === 'channel.cheer') return `${fmtN(d.bits)} Bits${d.message ? ' · „' + esc(d.message) + '“' : ''}`;
+    if (e.type === 'channel.raid') return `mit ${fmtN(d.viewers)} Zuschauern`;
+    return 'folgt jetzt'; };
+  return `<div class="card feedc"><div class="hd"><h3>Aktivitätsfeed</h3><div class="seg sm">${[['all', 'Alle'], ['follow', 'Follows'], ['sub', 'Subs'], ['bits', 'Bits'], ['raid', 'Raids']].map(([k, l]) => `<button class="${FEEDF === k ? 'on' : ''}" data-act="m-feed" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="feedl">${L.length ? L.map((e) => { const k = K[e.type] || ['', '•', e.type, '#888']; return `<div class="fi2" style="--c:${k[3]}"><span class="ic">${k[1]}</span><div style="min-width:0"><b>${esc(e.user_name || 'Jemand')}</b><small>${detail(e)}</small></div><time>${ago(e.created_at)}</time></div>`; }).join('')
+      : `<div class="quiet"><b>Es ist ruhig. Zu ruhig …</b><span>${canBC() ? 'Hier erscheinen neue Follower, Subs, Bits und Raids – live.' : 'Sobald G_Fragger Twitch verbunden hat, erscheinen hier Follower, Subs, Bits und Raids live.'}</span></div>`}</div></div>`;
 }
 function vOnair() {
-  const c = chan();
-  return ph('On Air', 'Stream und Chat live im Panel. Mit „Moment markieren“ landet die aktuelle Stelle direkt in der Clip-Queue.', `<div class="seg"><button class="${V.oachat === false ? '' : 'on'}" data-act="oa-chat" data-v="1">Mit Chat</button><button class="${V.oachat === false ? 'on' : ''}" data-act="oa-chat" data-v="0">Nur Stream</button></div>`) +
-    `<div id="oainfo" style="margin-bottom:16px">${onairInfo()}</div>
-    <div class="oa${V.oachat === false ? ' nochat' : ''}" id="oaplayer"><div class="oaplay"><iframe src="https://player.twitch.tv/?channel=${encodeURIComponent(c)}&parent=${host()}&muted=true&autoplay=true" allowfullscreen allow="autoplay; fullscreen; picture-in-picture" title="Twitch-Stream ${esc(c)}"></iframe></div>
-    ${V.oachat === false ? '' : `<div class="oachat"><iframe src="https://www.twitch.tv/embed/${encodeURIComponent(c)}/chat?parent=${host()}&darkpopout" title="Twitch-Chat ${esc(c)}"></iframe></div>`}</div>
-    <p class="muted" style="font-size:13px;margin-top:10px">Tipp: Der Stream startet stumm – unten im Player den Ton einschalten. Zum Mitschreiben im Chat im selben Browser bei Twitch eingeloggt sein.</p>`;
+  if (!S.integrations?.twitch) return ph('Stream-Manager', 'Alles für den Stream an einem Ort.') + twCard(null);
+  const c = chan(), chat = V.oachat !== false;
+  return `<div class="mgr-h"><div><h1>Stream-Manager</h1><p class="muted">Vorschau, Chat, Live-Events und Aktionen – wie bei Twitch, nur fürs Team.</p></div><div class="row"><div class="seg"><button class="${chat ? 'on' : ''}" data-act="oa-chat" data-v="1">Mit Chat</button><button class="${chat ? '' : 'on'}" data-act="oa-chat" data-v="0">Ohne Chat</button></div><button class="btn" data-act="m-refresh">${I.left}Aktualisieren</button></div></div>
+    <div class="mtop" id="mgr-top">${mgrTop()}</div>
+    <div class="mgrid${chat ? '' : ' nochat'}" id="oaplayer">
+      <div class="mcol"><div class="card prev"><div class="hd"><h3>Stream-Vorschau</h3>${TW?.live ? '<span class="pill onair"><i></i>LIVE</span>' : '<span class="pill">OFFLINE</span>'}</div><div class="oaplay"><iframe src="https://player.twitch.tv/?channel=${encodeURIComponent(c)}&parent=${host()}&muted=true&autoplay=true" allowfullscreen allow="autoplay; fullscreen; picture-in-picture" title="Twitch-Stream ${esc(c)}"></iframe></div></div>
+        <div id="mgr-info">${mgrInfo()}</div><div id="mgr-actions">${mgrActions()}</div></div>
+      <div class="mcol" id="mgr-feed">${mgrFeed()}</div>
+      ${chat ? `<div class="mcol chatcol"><div class="card chatc"><div class="hd"><h3>Chat</h3><a class="btn sm ghost" href="https://www.twitch.tv/popout/${encodeURIComponent(c)}/chat?popout=" target="_blank" rel="noopener">${I.ext}</a></div><div class="chatf"><iframe src="https://www.twitch.tv/embed/${encodeURIComponent(c)}/chat?parent=${host()}&darkpopout" title="Twitch-Chat ${esc(c)}"></iframe></div></div></div>` : ''}
+    </div>`;
 }
+function mgrUpdate() { if (!$('#oaplayer')) return; $('#mgr-top').innerHTML = mgrTop(); $('#mgr-info').innerHTML = mgrInfo(); $('#mgr-actions').innerHTML = mgrActions(); $('#mgr-feed').innerHTML = mgrFeed(); renderNav(); }
 let oaTimer = null;
 after.onair = () => {
   clearInterval(oaTimer);
-  const tick = async (i) => { if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); return; } if (i % 30 === 0) { await getTW(i > 0); if ($('#oainfo')) $('#oainfo').innerHTML = onairInfo(); renderNav(); } else if ($('#oaup')) $('#oaup').textContent = uptime(); };
-  let n = 0; tick(n++); oaTimer = setInterval(() => tick(n++), 1000);
+  let n = 0;
+  const tick = async () => { if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); return; } if (n % 15 === 0) { await getMGR(); mgrUpdate(); } else if ($('#oaup')) $('#oaup').textContent = uptime(); n++; };
+  tick(); oaTimer = setInterval(tick, 1000);
 };
 A['oa-chat'] = (b) => { V.oachat = b.dataset.v === '1'; $('#oaplayer')?.remove(); render(); };
+A['m-refresh'] = async () => { await getMGR(true); mgrUpdate(); toast('Aktualisiert'); };
+A['m-feed'] = (b) => { FEEDF = b.dataset.v; $('#mgr-feed').innerHTML = mgrFeed(); };
 A['oa-mark'] = () => {
   const ts = uptime();
-  modal({ title: 'Moment markieren', text: `Stelle im Stream: <b>${esc(ts)}</b> – kommt in die Clip-Queue.`, ok: 'In die Queue',
+  modal({ title: 'Moment in die Clip-Queue', text: `Stelle im Stream: <b>${esc(ts)}</b>`, ok: 'In die Queue',
     body: `<label class="f">Was ist passiert?<input id="omt" required maxlength="140" placeholder="z. B. 1v3 Clutch mit dem letzten Schuss"></label><label class="f">Notiz <small>optional</small><input id="omn" maxlength="800"></label>`,
-    onOk: async (m) => { await api('/clips', { method: 'POST', body: { title: $('#omt', m).value, timestamp: ts, game: S.meta.GAMES.find((g) => g === TW?.game) || TW?.game || '', note: [$('#omn', m).value, `Live-Stream vom ${new Date().toLocaleDateString('de-DE')} – „${TW?.title || ''}“ (VOD-Link später ergänzen)`].filter(Boolean).join('\n') } }); toast('Moment in der Clip-Queue 🎯'); await load(true); } });
+    onOk: async (m) => { await api('/clips', { method: 'POST', body: { title: $('#omt', m).value, timestamp: ts, game: mapG(TW?.game) || '', note: $('#omn', m).value, stream_id: MGR?.session?.id || null } }); toast('Moment in der Clip-Queue 🎯'); await load(true); } });
+};
+A['m-marker'] = () => modal({ title: 'Marker setzen', text: 'Setzt einen Marker im Twitch-VOD an der aktuellen Stelle.', ok: 'Marker setzen',
+  body: `<label class="f">Beschreibung<input id="mkd" maxlength="140" placeholder="z. B. Ace auf Clubhouse"></label><label class="row" style="gap:12px;font-weight:600"><span class="switch"><input type="checkbox" id="mkq" checked><span></span></span>Auch in die Clip-Queue legen</label>`,
+  onOk: async (m) => { await api('/twitch/marker', { method: 'POST', body: { description: $('#mkd', m).value, toQueue: $('#mkq', m).checked } }); toast('Marker gesetzt 📍'); await load(true); } });
+A['m-clip'] = async (b) => { b.disabled = true; try { const r = await api('/twitch/clip', { method: 'POST', body: {} }); toast('Clip erstellt ✂️ – liegt in der Clip-Queue'); window.open(r.edit_url, '_blank', 'noopener'); await load(true); } catch (e) { fail(e); } b.disabled = false; };
+A['m-raid'] = () => modal({ title: 'Kanal raiden', text: 'Der Raid startet nach ca. 10 Sekunden Countdown bei Twitch.', ok: 'Raid starten', body: `<label class="f">Kanal<input id="rto" required maxlength="40" placeholder="z. B. befreundeter_streamer"></label>`,
+  onOk: async (m) => { const r = await api('/twitch/raid', { method: 'POST', body: { to: $('#rto', m).value } }); toast(`Raid zu ${r.to} läuft 🚀`, { undo: async () => { try { await api('/twitch/raid', { method: 'DELETE' }); toast('Raid abgebrochen'); } catch (e) { fail(e); } } }); } });
+A['m-ad'] = () => modal({ title: 'Werbung schalten', ok: 'Werbung starten', body: `<label class="f">Länge<select id="adl">${[30, 60, 90, 120, 180].map((x) => `<option value="${x}">${x} Sekunden</option>`).join('')}</select></label>`,
+  onOk: async (m) => { await api('/twitch/ad', { method: 'POST', body: { length: $('#adl', m).value } }); toast('Werbung läuft 📺'); } });
+A['m-so'] = () => modal({ title: 'Shoutout', text: 'Zeigt im Chat eine Shoutout-Karte für den Kanal.', ok: 'Shoutout senden', body: `<label class="f">Kanal<input id="sot" required maxlength="40"></label>`,
+  onOk: async (m) => { const r = await api('/twitch/shoutout', { method: 'POST', body: { to: $('#sot', m).value } }); toast(`Shoutout an ${r.to} 📣`); } });
+A['m-info'] = () => {
+  const c = MGR?.channel || {}; let gid = c.game_id || '', gname = c.game_name || '';
+  const m = modal({ title: 'Stream-Info bearbeiten', wide: true, ok: 'Auf Twitch speichern',
+    body: `<label class="f">Titel <small id="mtc"></small><input id="mtt" required maxlength="140" value="${esc(c.title || TW?.title || '')}"></label>
+      <div class="f" style="display:grid;gap:6px;font-size:13px;font-weight:600;color:var(--fg2)">Kategorie<div class="row" style="flex-wrap:nowrap"><input id="mcq" placeholder="Spiel suchen …" value="${esc(gname)}" autocomplete="off"></div><div class="row" style="gap:6px">${['Rainbow Six Siege', 'EA Sports FC 27', 'Just Chatting'].map((g) => `<button type="button" class="btn sm ghost" data-q="${esc(g)}">${esc(g)}</button>`).join('')}</div><div class="cats" id="mcr"></div></div>
+      <label class="f">Tags <small>mit Komma trennen, max. 10</small><input id="mtg" value="${esc((c.tags || []).join(', '))}" placeholder="Deutsch, Ranked, Chill"></label>`,
+    onOk: async (mm) => { await api('/twitch/channel', { method: 'PUT', body: { title: $('#mtt', mm).value, game_id: gid || undefined, tags: $('#mtg', mm).value.split(',').map((x) => x.trim()).filter(Boolean) } }); toast('Stream-Info auf Twitch aktualisiert ✓'); await getMGR(true); mgrUpdate(); } });
+  const cnt = () => $('#mtc', m).textContent = `${$('#mtt', m).value.length}/140`; $('#mtt', m).oninput = cnt; cnt();
+  let tmr; const search = (q) => { clearTimeout(tmr); tmr = setTimeout(async () => { try { const r = await api('/twitch/categories?q=' + encodeURIComponent(q)); $('#mcr', m).innerHTML = r.data.map((x) => `<button type="button" class="cat${x.id === gid ? ' on' : ''}" data-id="${x.id}" data-n="${esc(x.name)}"><img src="${esc(x.img)}" alt="">${esc(x.name)}</button>`).join('') || '<span class="muted">Nichts gefunden.</span>'; } catch (e) { $('#mcr', m).innerHTML = `<span class="muted">${esc(e.message)}</span>`; } }, 300); };
+  $('#mcq', m).oninput = (e) => search(e.target.value);
+  m.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { $('#mcq', m).value = b.dataset.q; search(b.dataset.q); });
+  $('#mcr', m).onclick = (e) => { const b = e.target.closest('.cat'); if (!b) return; gid = b.dataset.id; gname = b.dataset.n; $('#mcq', m).value = gname; $$('.cat', m).forEach((x) => x.classList.toggle('on', x === b)); };
+  if (gname) search(gname);
 };
 
 // ---- Clip-Queue
@@ -765,11 +842,12 @@ function vStreams() {
   const games = {}; S.streams.forEach((s) => { const g = s.game || 'Sonstiges'; (games[g] = games[g] || []).push(s); });
   const gstat = Object.entries(games).map(([g, a]) => ({ g, n: a.length, avg: Math.round(a.reduce((x, s) => x + (s.avg || s.peak || 0), 0) / a.length), fol: a.reduce((x, s) => x + (s.new_followers || 0), 0) })).sort((a, b) => b.avg - a.avg);
   const mx = Math.max(1, ...gstat.map((x) => x.avg));
-  return ph('Stream-Log & Twitch', 'Nach jedem Stream kurz eintragen – so seht ihr, welche Tage und Spiele am besten laufen.', `<button class="btn p" data-act="stream-form">${I.plus}Stream eintragen</button>`) +
+  const auto = S.integrations?.twitch && S.integrations?.auto_log;
+  return ph('Stream-Log & Twitch', auto ? '✓ Streams werden automatisch von Twitch erfasst (alle 5 Minuten) – Dauer, Zuschauer, Follower, Spiel und VOD.' : 'Nach jedem Stream kurz eintragen – so seht ihr, welche Tage und Spiele am besten laufen.', `<button class="btn ${auto ? '' : 'p'}" data-act="stream-form">${I.plus}Manuell eintragen</button>`) +
     `<div id="twbox" style="margin-bottom:18px">${twCard(TW, true)}</div>
     <div class="kpis">${tile('Streams (30 Tage)', L.length, `${S.streams.length} insgesamt`, '#b48aff', I.live)}${tile('Stunden live', Math.round(mins / 6) / 10, 'letzte 30 Tage', '#3fe3ff', I.clock)}${tile('Ø Peak-Zuschauer', pk.length ? Math.round(pk.reduce((a, s) => a + s.peak, 0) / pk.length) : '–', `Rekord: ${Math.max(0, ...S.streams.map((s) => s.peak || 0)) || '–'}`, '#ff5fd2', I.up)}${tile('Neue Follower', '+' + L.reduce((a, s) => a + (s.new_followers || 0), 0), 'letzte 30 Tage', '#3be8a0', I.team)}</div>
     ${gstat.length ? `<div class="card" style="margin-bottom:18px"><div class="hd"><h3>Spiele im Vergleich</h3><small>Ø Zuschauer pro Stream</small></div><div class="bd" style="display:grid;gap:12px">${gstat.map((x) => `<div><div class="row" style="justify-content:space-between;margin-bottom:6px"><span class="row" style="gap:8px">${gamePill(x.g)}<span class="muted" style="font-size:13px">${x.n} Streams · +${x.fol} Follower</span></span><b>${x.avg}</b></div><div class="prog" style="--c:${GC[x.g] || 'var(--v)'};height:10px"><i style="width:${x.avg / mx * 100}%"></i></div></div>`).join('')}</div></div>` : ''}
-    ${S.streams.length ? `<div class="card tscroll"><table class="tbl"><thead><tr><th>Datum</th><th>Spiel</th><th>Titel</th><th>Dauer</th><th>Peak</th><th>Ø</th><th>Follower</th><th></th></tr></thead><tbody>${S.streams.map((s) => `<tr class="click" data-act="stream-form" data-id="${s.id}"><td>${fmtD(s.date, { weekday: 'short', day: '2-digit', month: '2-digit' })}</td><td>${gamePill(s.game) || '–'}</td><td><b>${esc(s.title || '–')}</b>${s.highlights ? `<div class="muted" style="font-size:12.5px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.highlights)}</div>` : ''}</td><td>${s.duration_min ? `${Math.floor(s.duration_min / 60)}:${pad(s.duration_min % 60)} h` : '–'}</td><td>${s.peak ?? '–'}</td><td>${s.avg ?? '–'}</td><td>${s.new_followers != null ? '+' + s.new_followers : '–'}</td><td style="text-align:right"><button class="btn sm icon ghost" data-act="stream-del" data-id="${s.id}" title="Löschen">${I.trash}</button></td></tr>`).join('')}</tbody></table></div>`
+    ${S.streams.length ? `<div class="card tscroll"><table class="tbl"><thead><tr><th>Datum</th><th>Spiel</th><th>Titel</th><th>Dauer</th><th>Peak</th><th>Ø</th><th>Follower</th><th></th></tr></thead><tbody>${S.streams.map((s) => `<tr class="click" data-act="stream-form" data-id="${s.id}"><td>${fmtD(s.date, { weekday: 'short', day: '2-digit', month: '2-digit' })}</td><td>${gamePill(s.game) || '–'}</td><td><b>${esc(s.title || '–')}</b> ${s.live ? '<span class="pill onair"><i></i>LIVE</span>' : s.auto ? '<span class="pill" style="color:var(--cy)">auto</span>' : ''}${s.vod_url ? ` <a href="${esc(s.vod_url)}" target="_blank" rel="noopener" class="pill" style="color:var(--v2);text-decoration:none" onclick="event.stopPropagation()">VOD ↗</a>` : ''}${s.highlights ? `<div class="muted" style="font-size:12.5px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.highlights)}</div>` : ''}</td><td>${s.duration_min ? `${Math.floor(s.duration_min / 60)}:${pad(s.duration_min % 60)} h` : '–'}</td><td>${s.peak ?? '–'}</td><td>${s.avg ?? '–'}</td><td>${s.new_followers != null ? '+' + s.new_followers : '–'}</td><td style="text-align:right"><button class="btn sm icon ghost" data-act="stream-del" data-id="${s.id}" title="Löschen">${I.trash}</button></td></tr>`).join('')}</tbody></table></div>`
       : emptyBox(I.live, 'Noch keine Streams eingetragen', 'Trag nach dem nächsten Stream die Zahlen ein – oder übernimm VODs von Twitch.', `<button class="btn p" data-act="stream-form">${I.plus}Stream eintragen</button>`)}`;
 }
 after.streams = async () => { if (S.integrations?.twitch && !TW) { await getTW(); if (view === 'streams' && $('#twbox')) $('#twbox').innerHTML = twCard(TW, true); } };
@@ -929,7 +1007,7 @@ function vReport() {
 after.report = async () => { if (REP && Date.now() - REP.at < 30000) return; try { const d = await api('/report'); REP = { ...d, at: Date.now() }; if (view === 'report') render(); } catch (e) { fail(e); } };
 
 // ---- Integrationen
-const EVENTS = [['Freigabe', 'Beitrag wartet auf Freigabe'], ['Veröffentlicht', 'Beitrag veröffentlicht'], ['Kommentar', 'Neuer Kommentar an einem Beitrag'], ['Neuer Clip', 'Neuer Clip in der Queue'], ['Clip fertig', 'Clip fertig geschnitten'], ['News veröffentlicht', 'News online gestellt'], ['Neue Anfrage', 'Neue Anfrage über die Website'], ['Giveaway', 'Giveaway-Gewinner gezogen'], ['Wochenbericht', 'Wochenbericht (montags)']];
+const EVENTS = [['Freigabe', 'Beitrag wartet auf Freigabe'], ['Veröffentlicht', 'Beitrag veröffentlicht'], ['Kommentar', 'Neuer Kommentar an einem Beitrag'], ['Neuer Clip', 'Neuer Clip in der Queue'], ['Clip fertig', 'Clip fertig geschnitten'], ['News veröffentlicht', 'News online gestellt'], ['Neue Anfrage', 'Neue Anfrage über die Website'], ['Giveaway', 'Giveaway-Gewinner gezogen'], ['Wochenbericht', 'Wochenbericht (montags)'], ['Live', 'Stream startet / endet (mit Zusammenfassung)'], ['Twitch-Event', 'Raids, Subs, Bits (Live-Events)']];
 function vInteg() {
   const it = S.integrations || {}, ev = it.discord_events || {}, own = isOwner(), dis = own ? '' : 'disabled';
   return ph('Integrationen', own ? 'Discord und Twitch verbinden.' : 'Nur Owner können Integrationen ändern.') +
@@ -944,12 +1022,16 @@ function vInteg() {
         <div class="g2"><label class="f">Client-ID<input id="tc" value="${esc(it.twitch_client_id || '')}" ${dis} autocomplete="off"></label><label class="f">Client-Secret <small>${it.twitch ? 'gespeichert – leer = behalten' : ''}</small><input id="ts" type="password" ${dis} autocomplete="new-password"></label></div>
         ${own ? `<div class="row"><button class="btn p" data-act="integ-twitch">${I.check}Speichern & prüfen</button>${it.twitch ? `<button class="btn ghost" data-act="integ-tclear">Trennen</button>` : ''}</div>` : ''}
         <div id="twstat">${it.twitch ? twCard(TW) : ''}</div>
+        ${it.twitch ? `<div class="bcbox"><div class="row" style="justify-content:space-between"><div class="row" style="gap:10px">${I.shield}<div><b>Broadcaster-Freigabe</b><div class="muted" style="font-size:13px">${it.bc_connected ? `Verbunden als <b>${esc(it.bc_login)}</b> · Live-Events ${it.eventsub ? 'aktiv' : 'aus'}` : 'Für Titel/Kategorie, Clips, Marker, Raids, Werbung und Live-Events (Follows, Subs, Bits, Raids).'}</div></div></div>${it.bc_connected ? '<span class="pill" style="color:var(--gr)"><i></i>Verbunden</span>' : ''}</div>
+          ${own ? (it.bc_connected ? `<div class="row"><button class="btn sm" data-act="bc-es">Live-Events neu einrichten</button><button class="btn sm ghost" data-act="bc-off">Trennen</button></div>` : `<ol style="margin:0;padding-left:20px;color:var(--fg2);display:grid;gap:8px;font-size:13.5px"><li>In der <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch-Konsole</a> bei deiner App unter <b>OAuth Redirect URLs</b> diese Adresse hinzufügen und speichern:<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input readonly value="${esc(location.origin)}/api/twitch/callback" style="font:13px var(--mono)"><button class="btn sm" data-act="bc-copy">${I.copy}</button></div></li><li>Auf <b>Mit Twitch verbinden</b> klicken und dich mit dem Twitch-Konto <b>${esc(it.twitch_login)}</b> anmelden (G_Fragger muss sein Login eingeben oder dabei sein).</li></ol><a class="btn p" href="/api/twitch/connect" style="justify-self:start">${I.live}Mit Twitch verbinden</a>`) : ''}</div>
+        <label class="row" style="gap:12px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="alog" ${it.auto_log ? 'checked' : ''} ${dis}><span></span></span>Streams automatisch erfassen (Stream-Log + tägliche Follower-Zahl)</label>${own ? `<div class="row"><button class="btn sm ghost" data-act="bc-track">Jetzt prüfen</button></div>` : ''}` : ''}
         <details><summary class="muted" style="cursor:pointer">So bekommst du Client-ID und Secret</summary><ol style="margin:10px 0 0;padding-left:20px;color:var(--fg2);display:grid;gap:6px"><li><a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a> öffnen und mit dem Twitch-Konto anmelden (2FA bei Twitch muss an sein).</li><li><b>Register Your Application</b> → Name z. B. „G_Fragger Website“, OAuth Redirect URL: <code>http://localhost</code>, Kategorie: <b>Website Integration</b>, Client-Typ: <b>Confidential</b>.</li><li>Auf <b>Manage</b> → <b>Client-ID</b> kopieren → <b>New Secret</b> klicken und das Secret kopieren.</li><li>Beides hier eintragen und speichern.</li></ol></details>
       </div></div>
       <div class="card"><div class="hd"><h3>Wochenbericht</h3></div><div class="bd muted">Läuft automatisch jeden Montag um 8 Uhr (Winterzeit) und wird in Discord gepostet, wenn der Webhook verbunden und „Wochenbericht“ aktiv ist.</div></div>
     </div></div>`;
 }
-after.integ = async () => { if (S.integrations?.twitch && !TW) { await getTW(); if (view === 'integ' && $('#twstat')) $('#twstat').innerHTML = twCard(TW); } };
+after.integ = async () => {
+  const al = $('#alog'); if (al && isOwner()) al.onchange = async () => { try { await api('/integrations', { method: 'PUT', body: { auto_log: al.checked } }); toast(al.checked ? 'Auto-Log an' : 'Auto-Log aus'); await load(); } catch (e) { fail(e); } }; if (S.integrations?.twitch && !TW) { await getTW(); if (view === 'integ' && $('#twstat')) $('#twstat').innerHTML = twCard(TW); } };
 
 // ---- Kommentare im Beitrag-Editor
 function commentsHtml(pid) {
@@ -1017,7 +1099,11 @@ Object.assign(A, {
   'integ-test': async (b) => { b.disabled = true; try { await api('/integrations/test', { method: 'POST' }); toast('Testnachricht gesendet – schau in Discord'); } catch (e) { fail(e); } b.disabled = false; },
   'integ-twitch': async (b) => { b.disabled = true; try { const r = await api('/integrations', { method: 'PUT', body: { twitch_login: $('#tl').value, twitch_client_id: $('#tc').value, twitch_client_secret: $('#ts').value } }); TW = r.twitch; twAt = Date.now(); toast(TW && !TW.error ? 'Twitch verbunden ✓' : 'Gespeichert – aber: ' + (TW?.error || 'keine Daten'), { err: !!TW?.error }); await load(); } catch (e) { fail(e); } b.disabled = false; },
   'integ-tclear': async () => { if (!(await confirmDlg('Twitch trennen?', 'Client-ID und Secret werden gelöscht.', 'Trennen'))) return; try { await api('/integrations', { method: 'PUT', body: { clear_twitch: true } }); TW = null; await load(); } catch (e) { fail(e); } },
-  '2fa-on': () => twofaSetup(), '2fa-off': () => twofaOff()
+  '2fa-on': () => twofaSetup(), '2fa-off': () => twofaOff(),
+  'bc-copy': (b) => { const v = b.previousElementSibling.value; navigator.clipboard.writeText(v).then(() => toast('Adresse kopiert'), () => toast(v)); },
+  'bc-es': async (b) => { b.disabled = true; try { const r = await api('/twitch/eventsub-setup', { method: 'POST' }); toast(r.skipped ? 'Live-Events brauchen eine https-Adresse' : `Live-Events: ${r.ok} von ${r.ok + r.fail} eingerichtet`, { err: !!r.fail }); await load(); } catch (e) { fail(e); } b.disabled = false; },
+  'bc-off': async () => { if (!(await confirmDlg('Twitch-Freigabe trennen?', 'Aktionen und Live-Events funktionieren danach nicht mehr.', 'Trennen'))) return; try { await api('/twitch/disconnect', { method: 'POST' }); MGR = null; await load(); } catch (e) { fail(e); } },
+  'bc-track': async (b) => { b.disabled = true; try { await api('/twitch/track', { method: 'POST' }); toast('Geprüft – Stream-Log ist aktuell'); await load(); } catch (e) { fail(e); } b.disabled = false; }
 });
 
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S && TITLES[h] && h !== view) go(h); });
