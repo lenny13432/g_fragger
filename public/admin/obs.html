@@ -101,9 +101,13 @@ const NICE = { SetCurrentProgramScene: (d) => `Szene → ${d.sceneName}`, SetCur
   StartRecord: () => '⏺ Aufnahme gestartet', StopRecord: () => '⏹ Aufnahme gestoppt', PauseRecord: () => '⏸ Aufnahme pausiert', ResumeRecord: () => '▶ Aufnahme fortgesetzt', SaveReplayBuffer: () => '💾 Replay gespeichert',
   StartReplayBuffer: () => 'Replay-Buffer an', StopReplayBuffer: () => 'Replay-Buffer aus', SetStudioModeEnabled: (d) => `Studio-Modus ${d.studioModeEnabled ? 'an' : 'aus'}`, TriggerStudioModeTransition: () => 'Übergang', SetCurrentSceneTransition: (d) => `Übergang: ${d.transitionName}` };
 
+const HP = new URLSearchParams(location.hash.slice(1));
+const KEY = HP.get('key') || '', HIDDEN = HP.get('hidden') === '1';
+if (KEY) { if (HP.get('pw')) sessionStorage.setItem('gf-obs-pw', HP.get('pw')); if (HP.get('port')) LS.set('gf-obs-port', HP.get('port')); }
+if (HIDDEN) { document.documentElement.style.background = 'transparent'; document.body.style.cssText = 'background:transparent;margin:0;padding:0'; document.querySelector('h1').hidden = true; }
 let obs = null, obsOk = false, obsVer = '', rel = null, relOk = false, ctls = [], obsTry = 0, relTry = 0, pend = new Map(), rid = 0, wantObs = false, meterBuf = null, meterT = 0;
 const allowEl = $('allow');
-allowEl.checked = LS.get('gf-obs-allow') !== '0';
+allowEl.checked = KEY ? true : LS.get('gf-obs-allow') !== '0';
 
 function dot(id, s) { $(id).className = 'dot ' + s; }
 function log(by, text) { const L = $('log'); if (L.firstElementChild?.tagName === 'SMALL') L.innerHTML = ''; L.insertAdjacentHTML('afterbegin', `<div><small>${new Date().toLocaleTimeString('de-DE')}</small> <b>${esc(by)}</b> · ${esc(text)}</div>`); while (L.children.length > 40) L.lastChild.remove(); }
@@ -111,7 +115,7 @@ function sendState() { if (relOk) rel.send(JSON.stringify({ t: 'state', obs: obs
 function ui() {
   dot('d-obs', obsOk ? 'ok' : wantObs ? 'wait' : 'bad'); $('t-obs').textContent = obsOk ? `verbunden${obsVer ? ' · OBS ' + obsVer : ''}` : wantObs ? 'verbinde …' : 'nicht verbunden';
   dot('d-rel', relOk ? 'ok' : 'wait'); $('t-rel').textContent = relOk ? 'verbunden' : 'verbinde …';
-  $('t-allow').textContent = allowEl.checked ? 'Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.' : 'Fernsteuerung ist aus – niemand kann OBS steuern.';
+  if (!KEY) $('t-allow').textContent = allowEl.checked ? 'Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.' : 'Fernsteuerung ist aus – niemand kann OBS steuern.';
   $('ctls').innerHTML = ctls.length ? ctls.map((c) => `<span class="pill">🟢 ${esc(c.name)}</span>`).join('') : '<small>Niemand</small>';
 }
 allowEl.onchange = () => { LS.set('gf-obs-allow', allowEl.checked ? '1' : '0'); log('Du', allowEl.checked ? 'Fernsteuerung erlaubt' : 'Fernsteuerung ausgeschaltet'); ui(); sendState(); };
@@ -133,14 +137,15 @@ $('logout').onclick = async () => { try { await api('/logout', { method: 'POST' 
 // ---- Verbindung zum Team-Panel (Relay)
 function connectRelay() {
   try { rel?.close(); } catch {}
-  rel = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=bridge`);
+  rel = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=bridge${KEY ? '&key=' + encodeURIComponent(KEY) : ''}`);
   rel.onopen = () => { relOk = true; relTry = 0; ui(); sendState(); };
   rel.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m.t === 'ctls') { const before = new Set(ctls.map((c) => c.cid)); ctls = m.list || []; ctls.filter((c) => !before.has(c.cid)).forEach((c) => log(c.name, 'hat sich verbunden')); ui(); }
-    else if (m.t === 'replaced') { log('System', 'Ein anderes OBS-Dock hat übernommen.'); }
+    else if (m.t === 'replaced') { log('System', 'Eine andere OBS-Verbindung hat übernommen.'); }
+    else if (m.t === 'kicked') { log('System', 'Der Link wurde im Panel gesperrt oder erneuert.'); }
     else if (m.t === 'req') handleReq(m);
   };
-  rel.onclose = (ev) => { relOk = false; ctls = []; ui(); if (ev.code === 4000) return; setTimeout(connectRelay, Math.min(15000, 1000 * 2 ** relTry++)); };
+  rel.onclose = (ev) => { relOk = false; ctls = []; ui(); if (ev.code === 4000) { if (KEY) setTimeout(connectRelay, 60000); return; } setTimeout(connectRelay, Math.min(KEY ? 60000 : 15000, 1000 * 2 ** relTry++)); };
 }
 setInterval(() => { if (relOk) rel.send('{"t":"ping"}'); }, 25000);
 function reply(m, ok, data, error) { if (relOk) rel.send(JSON.stringify({ t: 'res', id: m.id, cid: m.cid, ok, data, error })); }
@@ -191,6 +196,7 @@ $('of').onsubmit = (e) => { e.preventDefault(); const port = +$('oport').value |
   $('opw').value = ''; obsTry = 0; connectObs(); };
 
 async function start() {
+  if (KEY) { $('login').hidden = true; $('main').hidden = HIDDEN; if (!HIDDEN) { $('cfgbox').hidden = true; $('logout').hidden = true; allowEl.closest('.row').hidden = true; $('t-allow').textContent = 'Fester Link: läuft automatisch, solange OBS offen ist. Sperren kann man ihn im Panel.'; } ui(); connectRelay(); connectObs(); return; }
   try { const d = await api('/me'); if (!['owner', 'admin'].includes(d.me.role)) { $('login').hidden = false; $('lerr').textContent = 'Nur Owner und Admins können das OBS-Dock nutzen.'; return; } }
   catch (e) { $('login').hidden = false; $('main').hidden = true; return; }
   $('login').hidden = true; $('main').hidden = false;

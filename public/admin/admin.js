@@ -1364,7 +1364,7 @@ function obsConnect() {
     else if (m.t === 'ev') obsEvent(m.type, m.data);
     else if (m.t === 'meters') { OB.meters = m.l || {}; for (const [n, db] of Object.entries(OB.meters)) { const el = document.querySelector(`[data-meter="${CSS.escape(n)}"]`); if (el) el.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; } }
   };
-  OB.ws.onclose = () => { OB.ok = false; OB.loaded = false; for (const p of OB.pend.values()) { clearTimeout(p.t); p.rej(new Error('Verbindung getrennt')); } OB.pend.clear(); if (view === 'obs') { obsPaint(); setTimeout(obsConnect, Math.min(15000, 1000 * 2 ** OB.try++)); } };
+  OB.ws.onclose = () => { OB.ok = false; OB.loaded = false; for (const p of OB.pend.values()) { clearTimeout(p.t); p.rej(new Error('Verbindung getrennt')); } OB.pend.clear(); if (view === 'obs') { obsPaint(); if (!OB.key?.paused) setTimeout(obsConnect, Math.min(15000, 1000 * 2 ** OB.try++)); } };
 }
 function obsClose() { try { OB.ws?.close(); } catch {} OB.ws = null; OB.ok = false; }
 function oreq(type, data = {}) {
@@ -1415,7 +1415,7 @@ function obsEvent(t, d) {
 const tc = (ms) => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; };
 function obsSetup(msg) {
   return `<div class="card"><div class="hd"><h3>${msg}</h3></div><div class="bd" style="display:grid;gap:14px">
-    <p class="muted" style="margin:0">So richtet G_Fragger die Fernsteuerung einmal ein (ca. 2 Minuten):</p>
+    <p class="muted" style="margin:0"><b>Am einfachsten:</b> unten einen <b>festen OBS-Link</b> erzeugen und als Browser-Quelle in OBS einfügen – dann läuft alles automatisch mit OBS. Für den festen Link braucht G_Fragger nur Schritt 1. Alternativ geht es über ein Dock (Schritt 2–4), das muss dann aber offen bleiben.</p>
     <ol class="obsteps"><li><b>OBS-WebSocket einschalten:</b> In OBS oben auf <b>Werkzeuge → WebSocket-Servereinstellungen</b>. Haken bei „WebSocket-Server aktivieren“, Port 4455 lassen, „Authentifizierung aktivieren“ an und ein Passwort setzen. Übernehmen.</li>
     <li><b>Dock hinzufügen:</b> In OBS oben auf <b>Docks → Benutzerdefinierte Browser-Docks</b>. Name: <code>G_Fragger Panel</code>, URL: <span class="row" style="gap:6px;display:inline-flex"><code>${esc(obsUrl())}</code><button class="btn sm" data-act="obs-copy">${I.copy || '📋'}Kopieren</button></span> → Anwenden.</li>
     <li><b>Im Dock anmelden:</b> Mit seinem Panel-Login anmelden, dann unter „OBS-Verbindung“ das WebSocket-Passwort aus Schritt 1 eintragen und „Verbinden“.</li>
@@ -1450,14 +1450,15 @@ function obsAudioHtml() {
 }
 function vObs() {
   const head = ph('OBS-Steuerung', 'G_Fraggers OBS fernsteuern – Szenen, Quellen, Audio, Stream und Aufnahme.', `<span class="pill" id="obstat"></span>`);
-  return head + `<div id="obsbody"></div>`;
+  return head + `<div id="obsbody"></div><div id="obkey">${obsKeyHtml()}</div>`;
 }
 function obsPaint(part) {
   if (view !== 'obs' || !$('#obsbody')) return;
-  const st = $('#obstat'); if (st) { const on = obsLive(); st.innerHTML = !OB.ok ? '⚪ Verbinde …' : !OB.bridge.online ? '🔴 Dock offline' : !OB.bridge.state?.obs ? '🟠 OBS nicht verbunden' : OB.bridge.state?.allow === false ? '⏸ Fernsteuerung aus' : '🟢 Verbunden'; st.style.color = on ? 'var(--gr)' : ''; }
+  const st = $('#obstat'); if (st) { const on = obsLive(); st.innerHTML = OB.key?.paused ? '⏸ Pausiert' : !OB.ok ? '⚪ Verbinde …' : !OB.bridge.online ? '🔴 OBS offline' : !OB.bridge.state?.obs ? '🟠 OBS nicht verbunden' : OB.bridge.state?.allow === false ? '⏸ Fernsteuerung aus' : '🟢 Verbunden'; st.style.color = on ? 'var(--gr)' : ''; }
   const body = $('#obsbody');
+  if (OB.key?.paused) { body.innerHTML = `<div class="card bd" style="text-align:center;padding:40px"><div style="font-size:40px">⏸</div><b>Die OBS-Fernsteuerung ist pausiert.</b><p class="muted">Ein Owner kann sie unten wieder auf „aktiv“ stellen.</p></div>`; return; }
   if (!OB.ok) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Verbinde mit dem Server …</div>'; return; }
-  if (!OB.bridge.online) { body.innerHTML = obsSetup('Das OBS-Dock bei G_Fragger ist gerade offline'); return; }
+  if (!OB.bridge.online) { body.innerHTML = obsSetup('OBS bei G_Fragger ist gerade nicht verbunden'); return; }
   if (!OB.bridge.state?.obs) { body.innerHTML = `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Dock ist da, aber OBS ist nicht verbunden</b><span>Im Dock bei G_Fragger muss unter „OBS-Verbindung“ das WebSocket-Passwort stimmen und der WebSocket-Server in OBS an sein.</span></div></div>` + obsSetup('Einrichtung'); return; }
   if (OB.bridge.state?.allow === false) { body.innerHTML = `<div class="card bd" style="text-align:center;padding:40px"><div style="font-size:40px">⏸</div><b>G_Fragger hat die Fernsteuerung im Dock ausgeschaltet.</b><p class="muted">Sobald er sie wieder einschaltet, geht es hier sofort weiter.</p></div>`; return; }
   if (!OB.loaded) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Lade Szenen und Quellen aus OBS …</div>'; return; }
@@ -1485,7 +1486,7 @@ function obsWire() {
     r.onchange = () => { const i = OB.inputs.find((x) => x.name === n); if (i) i.db = +r.value <= -60 ? -100 : +r.value; setTimeout(() => { OB.drag = null; }, 300); }; });
 }
 after.obs = () => {
-  obsConnect(); obsPaint();
+  obsConnect(); obsPaint(); obsKeyLoad();
   clearInterval(OB.timer); let n = 0;
   OB.timer = setInterval(async () => {
     if (view !== 'obs') { clearInterval(OB.timer); obsClose(); return; }
@@ -1505,6 +1506,34 @@ A['obs-pause'] = async () => { try { await oreq(OB.rec.outputPaused ? 'ResumeRec
 A['obs-save'] = async (b) => { b.disabled = true; try { await oreq('SaveReplayBuffer'); } catch (e) { fail(e); } setTimeout(() => { b.disabled = false; }, 1500); };
 A['obs-rb'] = async (b) => { try { await oreq(b.dataset.v === '1' ? 'StartReplayBuffer' : 'StopReplayBuffer'); } catch (e) { fail(e); } };
 A['obs-mute'] = async (b) => { try { await oreq('ToggleInputMute', { inputName: b.dataset.n }); } catch (e) { fail(e); } };
+
+// ---- OBS: fester Link (Browser-Quelle in OBS, kein Dock nötig)
+OB.key = null;
+async function obsKeyLoad() { try { OB.key = await api('/obs/key'); } catch { OB.key = null; } const c = $('#obkey'); if (c) c.innerHTML = obsKeyHtml(); obsPaint(); }
+function obsKeyHtml() {
+  const k = OB.key; if (!k) return '';
+  const own = isOwner();
+  return `<div class="card" style="margin-top:18px"><div class="hd"><h3>🔗 Fester OBS-Link <span class="pill" style="color:var(--gr);font-size:11px">empfohlen</span></h3>${own ? `<label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obpause" ${k.paused ? '' : 'checked'}><span></span></span>Fernsteuerung ${k.paused ? 'pausiert' : 'aktiv'}</label>` : ''}</div><div class="bd" style="display:grid;gap:12px">
+    <p class="muted" style="margin:0">Einmal erzeugen, als <b>Browser-Quelle</b> in OBS einfügen – fertig. Die Verbindung startet dann automatisch mit OBS, unsichtbar im Hintergrund. Kein Dock, kein Login, nichts mehr öffnen.</p>
+    ${k.exists ? `<div class="row" style="justify-content:space-between"><span>✅ Link aktiv · erzeugt ${ago(k.created_at)}${k.created_by ? ' von ' + esc(k.created_by) : ''}</span>${own ? `<span class="row"><button class="btn sm" data-act="obk-new">Neu erzeugen</button><button class="btn sm danger" data-act="obk-del">Sperren</button></span>` : ''}</div>`
+      : own ? `<button class="btn p" data-act="obk-new" style="justify-self:start">Link erzeugen</button>` : '<span class="muted">Noch kein Link. Ein Owner kann ihn hier erzeugen.</span>'}
+    ${k.paused ? '<small style="color:var(--or)">Pausiert: Niemand kann OBS steuern, bis ein Owner wieder auf „aktiv“ stellt.</small>' : ''}
+  </div></div>`;
+}
+A['obk-new'] = () => modal({ title: 'Festen OBS-Link erzeugen', body: `<p class="muted" style="margin:0 0 12px">Trag hier das Passwort aus OBS (Werkzeuge → WebSocket-Servereinstellungen) ein. Es wird <b>nur in den Link</b> geschrieben und nie an den Server geschickt.${OB.key?.exists ? ' <b>Der alte Link hört sofort auf zu funktionieren.</b>' : ''}</p>
+  <label class="f">OBS-WebSocket-Passwort<input id="okpw" type="password" autocomplete="off"></label><label class="f">Port<input id="okport" type="number" value="4455" min="1" max="65535"></label>`, ok: 'Erzeugen',
+  onOk: async (m) => { const pw = $('#okpw', m).value, port = +$('#okport', m).value || 4455; const r = await api('/obs/key', { method: 'POST' });
+    const h = new URLSearchParams({ key: r.key, hidden: '1' }); if (pw) h.set('pw', pw); if (port !== 4455) h.set('port', String(port));
+    const link = `${location.origin}/admin/obs#${h.toString()}`; await obsKeyLoad();
+    setTimeout(() => modal({ title: 'Dein fester OBS-Link', body: `<div class="cta-bc" style="margin-bottom:14px">${I.shield}<div><b>Wie ein Schlüssel behandeln</b><span>Wer den Link hat, kann OBS mit dem Panel verbinden. Nicht teilen, nicht im Stream zeigen. Er wird nur jetzt angezeigt.</span></div></div>
+      <div class="row" style="flex-wrap:nowrap;gap:8px"><input id="oklink" readonly value="${esc(link)}" style="font-family:var(--mono);font-size:12px"><button type="button" class="btn p" id="okcopy">${I.copy}Kopieren</button></div>
+      <ol class="obsteps" style="margin-top:16px"><li>In OBS bei <b>Quellen</b> auf <b>+</b> → <b>Browser</b> → Name <code>Panel-Brücke</code> → OK.</li>
+      <li>Bei <b>URL</b> den Link einfügen. Breite <code>10</code>, Höhe <code>10</code>.</li>
+      <li>„Quelle herunterfahren, wenn nicht sichtbar“ muss <b>aus</b> sein (ist es normal). OK.</li>
+      <li>Die Quelle ist unsichtbar. Am besten in eine eigene Szene packen (z. B. <code>⚙ Technik</code>) – sie läuft trotzdem immer mit.</li></ol>`, ok: 'Fertig', cancel: false }), 50); } });
+A['obk-del'] = async () => { if (!(await confirmDlg('OBS-Link sperren?', 'Die Browser-Quelle in OBS kann sich dann nicht mehr verbinden. Das Dock funktioniert weiter.', 'Sperren'))) return; try { await api('/obs/key', { method: 'DELETE' }); toast('Link gesperrt'); obsKeyLoad(); } catch (e) { fail(e); } };
+document.addEventListener('change', async (e) => { if (e.target.id !== 'obpause') return; const paused = !e.target.checked; try { await api('/obs/pause', { method: 'PUT', body: { paused } }); toast(paused ? 'Fernsteuerung pausiert' : 'Fernsteuerung aktiv'); await obsKeyLoad(); if (!paused) { obsClose(); obsConnect(); } } catch (er) { e.target.checked = !e.target.checked; fail(er); } });
+document.addEventListener('click', async (e) => { if (e.target.id !== 'okcopy') return; const v = $('#oklink').value; try { await navigator.clipboard.writeText(v); e.target.textContent = '✓ Kopiert'; } catch { $('#oklink').select(); } });
 
 boot();
 

@@ -102,7 +102,9 @@ Das Team (Owner/Admins) kann G_Fraggers OBS über **Stream → OBS-Steuerung** f
 So funktioniert es: In OBS läuft ein Browser-Dock (`/admin/obs`). Es verbindet sich lokal mit OBS
 (obs-websocket, Port 4455) und über den Worker (Durable Object `ObsRelay`) mit dem Panel.
 
-Einmalig bei G_Fragger:
+**Empfohlen – fester Link:** Im Panel unter OBS-Steuerung „Link erzeugen“ und den Link als Browser-Quelle (10×10) in OBS einfügen. Die Verbindung startet dann automatisch mit OBS, ohne Dock und Login. Sperren/Erneuern und Pausieren geht im Panel.
+
+Alternativ über das Dock, einmalig bei G_Fragger:
 1. OBS → Werkzeuge → WebSocket-Servereinstellungen: Server aktivieren, Authentifizierung an, Passwort setzen.
 2. OBS → Docks → Benutzerdefinierte Browser-Docks: URL `https://<deine-domain>/admin/obs` hinzufügen.
 3. Im Dock mit dem Panel-Login anmelden, WebSocket-Passwort eintragen, Verbinden.

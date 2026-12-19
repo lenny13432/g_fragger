@@ -723,6 +723,18 @@ async function route(req, env, url, ctx) {
   }
 
   // ---- ab hier eingeloggt
+  // ---- OBS-Brücke mit Dauer-Link (Browser-Quelle in OBS, ohne Login)
+  if (p === '/api/obs/ws' && m === 'GET' && url.searchParams.get('key')) {
+    if (req.headers.get('Upgrade') !== 'websocket') throw new HttpError('Nur per WebSocket.', 426);
+    const origin = req.headers.get('Origin');
+    if (origin && origin !== url.origin) throw new HttpError('Ungültige Herkunft.', 403);
+    if (!env.OBS) throw new HttpError('OBS-Relay fehlt.', 500);
+    const k = await getRaw(env, 'obs_key', {});
+    const given = await sha256(String(url.searchParams.get('key')).slice(0, 100));
+    if (!k.hash || !safeEqual(k.hash, given)) throw new HttpError('Dieser OBS-Link ist ungültig oder wurde gesperrt.', 403);
+    const h = new Headers(req.headers); h.set('X-Role', 'bridge'); h.set('X-User', 'OBS (fester Link)'); h.set('X-Uid', '0');
+    return env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/relay', { headers: h });
+  }
   const u = await requireUser(req, env);
   // ---- OBS-Fernsteuerung (WebSocket über Durable Object)
   if (p === '/api/obs/ws' && m === 'GET') {
@@ -732,8 +744,39 @@ async function route(req, env, url, ctx) {
     if (!env.OBS) throw new HttpError('OBS-Relay fehlt in wrangler.toml (durable_objects).', 500);
     const role = url.searchParams.get('role') === 'bridge' ? 'bridge' : 'ctl';
     if (!['owner', 'admin'].includes(u.role)) throw new HttpError('OBS steuern dürfen nur Owner und Admins.', 403);
+    if (role === 'ctl' && (await getRaw(env, 'obs_key', {})).paused) throw new HttpError('OBS-Fernsteuerung ist pausiert.', 423);
     const h = new Headers(req.headers); h.set('X-Role', role); h.set('X-User', (u.display || u.name).slice(0, 40)); h.set('X-Uid', String(u.id));
     return env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/relay', { headers: h });
+  }
+  if (p === '/api/obs/key' && m === 'GET') {
+    if (!['owner', 'admin'].includes(u.role)) throw new HttpError('Keine Berechtigung.', 403);
+    const k = await getRaw(env, 'obs_key', {});
+    return json({ exists: !!k.hash, created_at: k.created_at || null, created_by: k.created_by || null, paused: !!k.paused });
+  }
+  if (p === '/api/obs/key' && m === 'POST') {
+    await requireUser(req, env, 'owner');
+    const tok = [...crypto.getRandomValues(new Uint8Array(24))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const old = await getRaw(env, 'obs_key', {});
+    await setRaw(env, 'obs_key', { hash: await sha256(tok), created_at: now(), created_by: u.display || u.name, paused: !!old.paused });
+    if (env.OBS && old.hash) await env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/kick?who=bridge');
+    await log(env, u.id, 'OBS-Link erzeugt', '');
+    return json({ ok: true, key: tok });
+  }
+  if (p === '/api/obs/key' && m === 'DELETE') {
+    await requireUser(req, env, 'owner');
+    const old = await getRaw(env, 'obs_key', {});
+    await setRaw(env, 'obs_key', { paused: !!old.paused });
+    if (env.OBS) await env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/kick?who=bridge');
+    await log(env, u.id, 'OBS-Link gesperrt', '');
+    return json({ ok: true });
+  }
+  if (p === '/api/obs/pause' && m === 'PUT') {
+    await requireUser(req, env, 'owner');
+    const b = await readBody(req), k = await getRaw(env, 'obs_key', {});
+    k.paused = !!b.paused; await setRaw(env, 'obs_key', k);
+    if (k.paused && env.OBS) await env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/kick?who=ctl');
+    await log(env, u.id, k.paused ? 'OBS-Fernsteuerung pausiert' : 'OBS-Fernsteuerung aktiv', '');
+    return json({ ok: true, paused: k.paused });
   }
   if (p === '/api/obs/status' && m === 'GET') {
     if (!env.OBS) return json({ online: false, missing: true });
@@ -1200,6 +1243,7 @@ export class ObsRelay {
   tellCtls(except) { const info = this.bridgeInfo(except); for (const c of this.socks('ctl', except)) this.send(c, { t: 'bridge', ...info }); }
   async fetch(req) {
     const u = new URL(req.url);
+    if (u.pathname === '/kick') { const who = u.searchParams.get('who') === 'ctl' ? 'ctl' : 'bridge'; for (const w of this.socks(who)) { this.send(w, { t: 'kicked' }); try { w.close(4001, 'kicked'); } catch {} } return new Response('ok'); }
     if (u.pathname === '/status') return new Response(JSON.stringify({ ...this.bridgeInfo(), ctls: this.ctlList().length }), { headers: { 'Content-Type': 'application/json' } });
     const role = req.headers.get('X-Role') === 'bridge' ? 'bridge' : 'ctl', name = req.headers.get('X-User') || '?';
     const [client, server] = Object.values(new WebSocketPair());
