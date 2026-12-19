@@ -379,3 +379,19 @@ label.f small{font-weight:400;color:var(--muted)}
 .cm p{margin:2px 0 0;white-space:pre-wrap;word-break:break-word;font-size:13.5px;color:var(--fg2)}
 @media (max-width:900px){#clipform{grid-template-columns:1fr 1fr!important}#clipform>*{grid-column:auto!important}#clipform>label:first-child,#clipform>label:last-child{grid-column:1/-1!important}}
 .row>svg,.row>.row>svg{width:22px;height:22px;flex:none;color:var(--v2)}
+
+/* On Air */
+.oainfo{display:flex;flex-wrap:wrap;align-items:center;gap:18px;padding:16px 18px}
+.oastats{display:flex;gap:22px;flex-wrap:wrap}
+.oas small{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.oas b{font:800 18px var(--disp);font-variant-numeric:tabular-nums}
+.pill.onair{color:#fff;background:#ff3b5c;border-color:#ff3b5c;animation:oap 1.6s infinite}
+@keyframes oap{50%{box-shadow:0 0 0 6px #ff3b5c22}}
+.oa{display:grid;grid-template-columns:minmax(0,1fr) 360px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#000;box-shadow:0 30px 80px #0008}
+.oa.nochat{grid-template-columns:1fr}
+.oaplay{position:relative;aspect-ratio:16/9}
+.oachat{position:relative;background:#0e0e10;border-left:1px solid var(--line);min-height:420px}
+.oa iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+@media (max-width:1100px){.oa{grid-template-columns:1fr}.oachat{border-left:0;border-top:1px solid var(--line);height:480px}}
+.live-b{border-color:#ff3b5c55;background:linear-gradient(90deg,#ff3b5c14,var(--card) 60%)}
+.nv .ct.hot{font-size:10.5px;letter-spacing:.04em}
