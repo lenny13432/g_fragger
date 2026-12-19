@@ -93,6 +93,8 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, type TEXT, size INTEGER NOT NULL, folder TEXT, chunks INTEGER NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS file_chunks (file_id INTEGER NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file_id, idx))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS twitch_events (id INTEGER PRIMARY KEY AUTOINCREMENT, msg_id TEXT UNIQUE, type TEXT NOT NULL, user_name TEXT, data TEXT, created_at TEXT NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS stream_samples (stream_id INTEGER NOT NULL, at TEXT NOT NULL, viewers INTEGER NOT NULL)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_samples ON stream_samples(stream_id)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS public_hits (ip_hash TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_entries_g ON entries(giveaway_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(date)`),
@@ -102,6 +104,8 @@ async function ensureSchema(db) {
   for (const [c, t] of [['totp_secret', 'TEXT'], ['totp_pending', 'TEXT'], ['totp_on', 'INTEGER NOT NULL DEFAULT 0']]) if (!cols.includes(c)) await db.prepare(`ALTER TABLE users ADD COLUMN ${c} ${t}`).run();
   const scols = (await db.prepare('PRAGMA table_info(streams)').all()).results.map((c) => c.name);
   for (const [c, t] of [['twitch_stream_id', 'TEXT'], ['started_at', 'TEXT'], ['ended_at', 'TEXT'], ['samples', 'INTEGER'], ['viewer_sum', 'INTEGER'], ['followers_start', 'INTEGER'], ['followers_end', 'INTEGER'], ['live', 'INTEGER NOT NULL DEFAULT 0'], ['auto', 'INTEGER NOT NULL DEFAULT 0'], ['vod_url', 'TEXT']]) if (!scols.includes(c)) await db.prepare(`ALTER TABLE streams ADD COLUMN ${c} ${t}`).run();
+  const ecols = (await db.prepare('PRAGMA table_info(twitch_events)').all()).results.map((c) => c.name);
+  if (!ecols.includes('done')) await db.prepare('ALTER TABLE twitch_events ADD COLUMN done INTEGER NOT NULL DEFAULT 0').run();
   const ccols = (await db.prepare('PRAGMA table_info(clips)').all()).results.map((c) => c.name);
   if (!ccols.includes('stream_id')) await db.prepare('ALTER TABLE clips ADD COLUMN stream_id INTEGER').run();
   schemaReady = true;
@@ -284,7 +288,9 @@ async function twitch(env, force = false) {
 }
 
 // ---------------------------------------------------------------- Twitch: Broadcaster-Login, Aktionen, EventSub, Auto-Tracking
-const BC_SCOPES = ['channel:manage:broadcast', 'clips:edit', 'channel:manage:raids', 'channel:edit:commercial', 'moderator:read:followers', 'channel:read:subscriptions', 'bits:read', 'moderator:manage:shoutouts'];
+const BC_SCOPES = ['channel:manage:broadcast', 'clips:edit', 'channel:manage:raids', 'channel:edit:commercial', 'moderator:read:followers', 'channel:read:subscriptions', 'bits:read', 'moderator:manage:shoutouts',
+  'channel:manage:polls', 'channel:manage:predictions', 'moderator:manage:chat_settings', 'moderator:manage:chat_messages', 'user:write:chat', 'moderator:manage:announcements',
+  'channel:manage:redemptions', 'channel:read:ads', 'channel:manage:ads', 'moderator:read:chatters', 'moderator:manage:banned_users', 'moderator:manage:blocked_terms', 'moderation:read', 'channel:read:vips'];
 async function saveInteg(env, next) {
   await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('integrations',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(JSON.stringify(next), now()).run();
 }
@@ -303,7 +309,13 @@ async function helixBC(env, path, { method = 'GET', body } = {}) {
   const { i, tok } = await bcToken(env);
   const r = await fetch('https://api.twitch.tv/helix/' + path, { method, headers: { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + tok, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); let j = {}; try { j = t ? JSON.parse(t) : {}; } catch {}
-  if (!r.ok) throw new HttpError('Twitch: ' + (j.message || r.statusText || r.status), r.status === 401 ? 412 : 400);
+  if (!r.ok) {
+    const msg = String(j.message || r.statusText || r.status);
+    if (r.status === 401 || /missing scope|scope/i.test(msg)) throw new HttpError('Dafür fehlt eine Twitch-Freigabe – bitte unter Integrationen neu „Mit Twitch verbinden“.', 412);
+    if (/commercial/.test(path) && /cooldown/i.test(msg)) throw new HttpError(`Werbung ist noch in der Abklingzeit${j.retry_after ? ` – wieder möglich in ca. ${Math.ceil(j.retry_after / 60)} Min.` : ' – bitte in ein paar Minuten nochmal'}.`, 429);
+    if (/not live|offline/i.test(msg)) throw new HttpError('Das geht nur, wenn der Stream live ist.', 400);
+    throw new HttpError('Twitch: ' + msg, r.status === 429 ? 429 : 400);
+  }
   return j;
 }
 async function helixApp(env, path, { method = 'GET', body } = {}) {
@@ -325,7 +337,7 @@ async function setupEventSub(env) {
   const cb = i.site_origin + '/api/twitch/eventsub';
   try { const ex = await helixApp(env, 'eventsub/subscriptions'); for (const sub of ex.data || []) if (sub.transport?.callback === cb) await helixApp(env, 'eventsub/subscriptions?id=' + sub.id, { method: 'DELETE' }).catch(() => {}); } catch {}
   const b = { broadcaster_user_id: i.bc_id };
-  const subs = [['channel.follow', '2', { ...b, moderator_user_id: i.bc_id }], ['channel.subscribe', '1', b], ['channel.subscription.gift', '1', b], ['channel.subscription.message', '1', b], ['channel.cheer', '1', b], ['channel.raid', '1', { to_broadcaster_user_id: i.bc_id }], ['stream.online', '1', b], ['stream.offline', '1', b]];
+  const subs = [['channel.follow', '2', { ...b, moderator_user_id: i.bc_id }], ['channel.subscribe', '1', b], ['channel.subscription.gift', '1', b], ['channel.subscription.message', '1', b], ['channel.cheer', '1', b], ['channel.raid', '1', { to_broadcaster_user_id: i.bc_id }], ['stream.online', '1', b], ['stream.offline', '1', b], ['channel.channel_points_custom_reward_redemption.add', '1', b]];
   let ok = 0, fail = 0;
   for (const [type, version, condition] of subs) {
     try { await helixApp(env, 'eventsub/subscriptions', { method: 'POST', body: { type, version, condition, transport: { method: 'webhook', callback: cb, secret: i.es_secret } } }); ok++; } catch { fail++; }
@@ -363,11 +375,14 @@ async function autoTrack(env, ctx) {
     if (!row) {
       await env.DB.prepare('INSERT INTO streams (date,game,title,duration_min,peak,avg,new_followers,highlights,created_by,created_at,twitch_stream_id,started_at,samples,viewer_sum,followers_start,live,auto) VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,1,1)')
         .bind(berlinDay(tw.started_at), mapGame(tw.game), str(tw.title, 140), dur, tw.viewers, tw.viewers, 0, '', t, tw.stream_id, tw.started_at, 1, tw.viewers, tw.followers).run();
+      const nr = await env.DB.prepare('SELECT id FROM streams WHERE twitch_stream_id=?').bind(tw.stream_id).first();
+      if (nr) await env.DB.prepare('INSERT INTO stream_samples (stream_id,at,viewers) VALUES (?,?,?)').bind(nr.id, t, tw.viewers).run();
       await notify(env, ctx, { title: 'Live: ' + tw.login + ' ist live! 🔴', text: `**${tw.title}**\n${tw.game}`, color: 0xff3b5c, url: 'https://www.twitch.tv/' + tw.login });
     } else {
       const samples = (row.samples || 0) + 1, sum = (row.viewer_sum || 0) + tw.viewers;
       await env.DB.prepare('UPDATE streams SET duration_min=?, peak=MAX(COALESCE(peak,0),?), samples=?, viewer_sum=?, avg=?, game=?, title=?, new_followers=? WHERE id=?')
         .bind(dur, tw.viewers, samples, sum, Math.round(sum / samples), mapGame(tw.game) || row.game, str(tw.title, 140) || row.title, tw.followers != null && row.followers_start != null ? Math.max(0, tw.followers - row.followers_start) : row.new_followers, row.id).run();
+      await env.DB.prepare('INSERT INTO stream_samples (stream_id,at,viewers) VALUES (?,?,?)').bind(row.id, t, tw.viewers).run();
     }
   } else {
     for (const o of open) await finishStream(env, ctx, o, tw);
@@ -459,6 +474,7 @@ async function route(req, env, url, ctx) {
       const type = j.subscription?.type, e = j.event || {};
       if (type === 'stream.online' || type === 'stream.offline') { ctx.waitUntil(new Promise((r) => setTimeout(r, type === 'stream.online' ? 20000 : 5000)).then(() => autoTrack(env, ctx)).catch(() => {})); return new Response('ok'); }
       const name = e.user_name || e.from_broadcaster_user_name || (e.is_anonymous ? 'Anonym' : '');
+      if (type === 'channel.channel_points_custom_reward_redemption.add' && e.status === 'fulfilled') e._auto = 1;
       try { await env.DB.prepare('INSERT INTO twitch_events (msg_id,type,user_name,data,created_at) VALUES (?,?,?,?,?)').bind(req.headers.get('Twitch-Eventsub-Message-Id'), type, name, JSON.stringify(e), now()).run(); } catch {}
       await env.DB.prepare('DELETE FROM twitch_events WHERE id NOT IN (SELECT id FROM twitch_events ORDER BY id DESC LIMIT 500)').run();
       const txt = { 'channel.raid': `🚀 **${name}** raidet mit ${e.viewers} Zuschauern!`, 'channel.subscribe': e.is_gift ? null : `⭐ **${name}** hat abonniert (Tier ${String(e.tier || '1000')[0]})`, 'channel.subscription.message': `⭐ **${name}** abonniert seit ${e.cumulative_months} Monaten${e.message?.text ? ': „' + e.message.text + '“' : ''}`, 'channel.subscription.gift': `🎁 **${name}** verschenkt ${e.total} Subs`, 'channel.cheer': `💎 **${name}** cheert ${e.bits} Bits${e.message ? ': „' + e.message + '“' : ''}` }[type];
@@ -629,6 +645,13 @@ async function route(req, env, url, ctx) {
     const out = { twitch: tw, connected: !!i.bc_refresh, bc_login: i.bc_login || '', channel: null, followers: [], events: [], session: null, auto_log: i.auto_log !== false };
     out.events = (await env.DB.prepare('SELECT * FROM twitch_events ORDER BY id DESC LIMIT 60').all()).results.map((e) => { try { e.data = JSON.parse(e.data); } catch { e.data = {}; } return e; });
     out.session = await env.DB.prepare('SELECT * FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
+    if (out.session) {
+      out.samples = (await env.DB.prepare('SELECT at,viewers FROM stream_samples WHERE stream_id=? ORDER BY at').bind(out.session.id).all()).results;
+      const since = out.session.started_at || out.session.created_at, ev = out.events.filter((e) => e.created_at >= since);
+      out.summary = { subs: ev.filter((e) => (e.type === 'channel.subscribe' && !e.data?.is_gift) || e.type === 'channel.subscription.message').length + ev.filter((e) => e.type === 'channel.subscription.gift').reduce((a, e) => a + (e.data?.total || 0), 0),
+        bits: ev.filter((e) => e.type === 'channel.cheer').reduce((a, e) => a + (e.data?.bits || 0), 0), raids: ev.filter((e) => e.type === 'channel.raid').length, redemptions: ev.filter((e) => e.type.includes('redemption')).length };
+    }
+    out.missing = BC_SCOPES.filter((sc) => !(i.bc_scopes || []).includes(sc));
     if (i.bc_refresh) {
       try { out.channel = (await helixBC(env, 'channels?broadcaster_id=' + i.bc_id)).data?.[0] || null; } catch (e) { out.bc_error = e.message; }
       try { out.followers = ((await helixBC(env, `channels/followers?broadcaster_id=${i.bc_id}&first=20`)).data || []).map((f) => ({ name: f.user_name, at: f.followed_at })); } catch {}
@@ -653,6 +676,11 @@ async function route(req, env, url, ctx) {
   }
   if (p === '/api/twitch/marker' && m === 'POST') {
     const b = await readBody(req), i = await getInteg(env);
+    if (b.auto) {
+      const last = await env.DB.prepare("SELECT value FROM settings WHERE key='last_auto_marker'").first();
+      if (last && Date.now() - +last.value < 90000) return json({ ok: true, skipped: true });
+      await env.DB.prepare("INSERT INTO settings (key,value,updated_at) VALUES ('last_auto_marker',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(String(Date.now()), now()).run();
+    }
     const j = await helixBC(env, 'streams/markers', { method: 'POST', body: { user_id: i.bc_id, description: str(b.description, 140) } });
     const mk = j.data?.[0];
     if (b.toQueue) {
@@ -691,6 +719,80 @@ async function route(req, env, url, ctx) {
     const b = await readBody(req), i = await getInteg(env), t = await twUserId(env, b.to);
     await helixBC(env, `chat/shoutouts?from_broadcaster_id=${i.bc_id}&to_broadcaster_id=${t.id}&moderator_id=${i.bc_id}`, { method: 'POST' });
     return json({ ok: true, to: t.display_name });
+  }
+  // ---- Live-Steuerung
+  if (seg[0] === 'twitch' && seg[1] === 'x') {
+    const what = seg[2], i = await getInteg(env), B = i.bc_id, q = `broadcaster_id=${B}&moderator_id=${B}`;
+    if (!B) throw new HttpError('G_Fragger hat Twitch noch nicht verbunden.', 412);
+    if (m !== 'GET') await requireUser(req, env, 'admin');
+    const b = m === 'GET' ? {} : await readBody(req);
+    const lst = (arr) => (Array.isArray(arr) ? arr : []).map((x) => str(x, 25)).filter(Boolean);
+    if (what === 'poll') {
+      if (m === 'GET') return json({ poll: (await helixBC(env, `polls?broadcaster_id=${B}&first=1`)).data?.[0] || null });
+      if (m === 'POST') { const ch = lst(b.choices); if (ch.length < 2 || ch.length > 5) throw new HttpError('2 bis 5 Antworten angeben.'); const r = await helixBC(env, 'polls', { method: 'POST', body: { broadcaster_id: B, title: str(b.title, 60) || 'Umfrage', choices: ch.map((title) => ({ title })), duration: Math.min(1800, Math.max(15, +b.duration || 120)), ...(b.points ? { channel_points_voting_enabled: true, channel_points_per_vote: Math.max(1, +b.points) } : {}) } }); await log(env, u.id, 'Umfrage gestartet', b.title); return json({ poll: r.data?.[0] }); }
+      if (m === 'PATCH') return json({ poll: (await helixBC(env, 'polls', { method: 'PATCH', body: { broadcaster_id: B, id: str(b.id, 80), status: b.status === 'ARCHIVED' ? 'ARCHIVED' : 'TERMINATED' } })).data?.[0] });
+    }
+    if (what === 'prediction') {
+      if (m === 'GET') return json({ prediction: (await helixBC(env, `predictions?broadcaster_id=${B}&first=1`)).data?.[0] || null });
+      if (m === 'POST') { const oc = lst(b.outcomes); if (oc.length < 2 || oc.length > 10) throw new HttpError('2 bis 10 Antworten angeben.'); const r = await helixBC(env, 'predictions', { method: 'POST', body: { broadcaster_id: B, title: str(b.title, 45) || 'Vorhersage', outcomes: oc.map((title) => ({ title })), prediction_window: Math.min(1800, Math.max(30, +b.window || 120)) } }); await log(env, u.id, 'Vorhersage gestartet', b.title); return json({ prediction: r.data?.[0] }); }
+      if (m === 'PATCH') { const st = ['RESOLVED', 'CANCELED', 'LOCKED'].includes(b.status) ? b.status : 'LOCKED'; return json({ prediction: (await helixBC(env, 'predictions', { method: 'PATCH', body: { broadcaster_id: B, id: str(b.id, 80), status: st, ...(st === 'RESOLVED' ? { winning_outcome_id: str(b.winner, 80) } : {}) } })).data?.[0] }); }
+    }
+    if (what === 'chat') {
+      if (m === 'GET') return json({ settings: (await helixBC(env, 'chat/settings?' + q)).data?.[0] || null });
+      if (m === 'PATCH') { const body = {}; for (const k of ['emote_mode', 'follower_mode', 'subscriber_mode', 'slow_mode', 'unique_chat_mode']) if (k in b) body[k] = !!b[k]; if (b.slow_mode_wait_time) body.slow_mode_wait_time = Math.min(120, Math.max(3, +b.slow_mode_wait_time)); if ('follower_mode_duration' in b) body.follower_mode_duration = Math.min(129600, Math.max(0, +b.follower_mode_duration || 0)); return json({ settings: (await helixBC(env, 'chat/settings?' + q, { method: 'PATCH', body })).data?.[0] }); }
+    }
+    if (what === 'clear' && m === 'POST') { await helixBC(env, 'moderation/chat?' + q, { method: 'DELETE' }); await log(env, u.id, 'Chat geleert'); return json({ ok: true }); }
+    if (what === 'send' && m === 'POST') { const msg = str(b.message, 500); if (!msg) throw new HttpError('Nachricht fehlt.'); const r = await helixBC(env, 'chat/messages', { method: 'POST', body: { broadcaster_id: B, sender_id: B, message: msg } }); const d = r.data?.[0]; if (d && d.is_sent === false) throw new HttpError('Twitch hat die Nachricht blockiert' + (d.drop_reason?.message ? ': ' + d.drop_reason.message : '.')); return json({ ok: true }); }
+    if (what === 'announce' && m === 'POST') { const msg = str(b.message, 500); if (!msg) throw new HttpError('Text fehlt.'); await helixBC(env, 'chat/announcements?' + q, { method: 'POST', body: { message: msg, color: ['blue', 'green', 'orange', 'purple', 'primary'].includes(b.color) ? b.color : 'primary' } }); return json({ ok: true }); }
+    if (what === 'rewards') {
+      if (m === 'GET') {
+        const [all, mine] = await Promise.all([helixBC(env, `channel_points/custom_rewards?broadcaster_id=${B}`), helixBC(env, `channel_points/custom_rewards?broadcaster_id=${B}&only_manageable_rewards=true`).catch(() => ({ data: [] }))]);
+        const own = new Set((mine.data || []).map((r) => r.id));
+        const reds = (await env.DB.prepare("SELECT * FROM twitch_events WHERE type LIKE '%redemption%' ORDER BY id DESC LIMIT 50").all()).results.map((e) => { try { e.data = JSON.parse(e.data); } catch { e.data = {}; } return e; });
+        return json({ rewards: (all.data || []).map((r) => ({ id: r.id, title: r.title, cost: r.cost, prompt: r.prompt, enabled: r.is_enabled, paused: r.is_paused, color: r.background_color, input: r.is_user_input_required, manageable: own.has(r.id), image: r.image?.url_2x || r.default_image?.url_2x || '' })), redemptions: reds });
+      }
+      if (m === 'POST' && !seg[3]) { const r = await helixBC(env, `channel_points/custom_rewards?broadcaster_id=${B}`, { method: 'POST', body: { title: str(b.title, 45) || 'Belohnung', cost: Math.max(1, +b.cost || 1000), prompt: str(b.prompt, 200), is_user_input_required: !!b.input, background_color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '#8B3DFF' } }); await log(env, u.id, 'Kanalpunkte-Belohnung angelegt', b.title); return json({ reward: r.data?.[0] }); }
+      if (m === 'PATCH' && seg[3]) { const body = {}; if ('enabled' in b) body.is_enabled = !!b.enabled; if ('paused' in b) body.is_paused = !!b.paused; return json({ reward: (await helixBC(env, `channel_points/custom_rewards?broadcaster_id=${B}&id=${encodeURIComponent(seg[3])}`, { method: 'PATCH', body })).data?.[0] }); }
+      if (m === 'DELETE' && seg[3]) { await helixBC(env, `channel_points/custom_rewards?broadcaster_id=${B}&id=${encodeURIComponent(seg[3])}`, { method: 'DELETE' }); return json({ ok: true }); }
+    }
+    if (what === 'redemption' && m === 'POST') {
+      const ev = await env.DB.prepare('SELECT * FROM twitch_events WHERE id=?').bind(+b.event_id).first();
+      if (!ev) throw new HttpError('Nicht gefunden.', 404);
+      let d = {}; try { d = JSON.parse(ev.data); } catch {}
+      if (b.twitch && d.reward?.id && d.id) await helixBC(env, `channel_points/custom_rewards/redemptions?broadcaster_id=${B}&reward_id=${d.reward.id}&id=${d.id}`, { method: 'PATCH', body: { status: b.status === 'CANCELED' ? 'CANCELED' : 'FULFILLED' } });
+      await env.DB.prepare('UPDATE twitch_events SET done=? WHERE id=?').bind(b.status === 'OPEN' ? 0 : 1, ev.id).run();
+      return json({ ok: true });
+    }
+    if (what === 'ads') {
+      if (m === 'GET') return json({ ads: (await helixBC(env, `channels/ads?broadcaster_id=${B}`)).data?.[0] || null });
+      if (m === 'POST') return json({ ads: (await helixBC(env, `channels/ads/schedule/snooze?broadcaster_id=${B}`, { method: 'POST' })).data?.[0] || null });
+    }
+    if (what === 'mod') {
+      if (m === 'GET') {
+        const [ch, mods, vips, terms] = await Promise.all([helixBC(env, 'chat/chatters?first=1000&' + q), helixBC(env, `moderation/moderators?broadcaster_id=${B}&first=100`).catch(() => ({ data: [] })), helixBC(env, `channels/vips?broadcaster_id=${B}&first=100`).catch(() => ({ data: [] })), helixBC(env, 'moderation/blocked_terms?first=100&' + q).catch(() => ({ data: [] }))]);
+        const M = new Set((mods.data || []).map((x) => x.user_id)), Vp = new Set((vips.data || []).map((x) => x.user_id));
+        return json({ total: ch.total || 0, chatters: (ch.data || []).map((c) => ({ id: c.user_id, login: c.user_login, name: c.user_name, mod: M.has(c.user_id), vip: Vp.has(c.user_id), me: c.user_id === B })), terms: (terms.data || []).map((t) => ({ id: t.id, text: t.text })) });
+      }
+    }
+    if (what === 'ban') {
+      let uid = str(b.user_id, 30); if (!uid && b.login) uid = (await twUserId(env, b.login)).id;
+      if (!uid) throw new HttpError('Nutzer fehlt.');
+      if (uid === B) throw new HttpError('Den eigenen Kanal kann man nicht bannen 😅');
+      if (m === 'POST') { const dur = +b.duration || 0; await helixBC(env, 'moderation/bans?' + q, { method: 'POST', body: { data: { user_id: uid, ...(dur ? { duration: Math.min(1209600, Math.max(1, dur)) } : {}), reason: str(b.reason, 200) } } }); await log(env, u.id, dur ? 'Timeout vergeben' : 'Nutzer gebannt', `${b.login || uid}${dur ? ' (' + dur + ' s)' : ''}`); return json({ ok: true }); }
+      if (m === 'DELETE') { await helixBC(env, `moderation/bans?${q}&user_id=${uid}`, { method: 'DELETE' }); await log(env, u.id, 'Bann aufgehoben', b.login || uid); return json({ ok: true }); }
+    }
+    if (what === 'terms') {
+      if (m === 'POST') { const t = str(b.text, 500); if (t.length < 2) throw new HttpError('Mindestens 2 Zeichen.'); await helixBC(env, 'moderation/blocked_terms?' + q, { method: 'POST', body: { text: t } }); return json({ ok: true }); }
+      if (m === 'DELETE') { await helixBC(env, `moderation/blocked_terms?${q}&id=${encodeURIComponent(str(b.id, 80))}`, { method: 'DELETE' }); return json({ ok: true }); }
+    }
+    if (what === 'clips' && m === 'GET') {
+      const sess = await env.DB.prepare('SELECT started_at FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
+      const since = sess?.started_at || new Date(Date.now() - 24 * 3600e3).toISOString();
+      const j = await helixApp(env, `clips?broadcaster_id=${B}&first=40&started_at=${encodeURIComponent(since)}`);
+      const have = new Set((await env.DB.prepare("SELECT vod_url FROM clips WHERE vod_url LIKE 'https://clips.twitch.tv/%'").all()).results.map((r) => r.vod_url));
+      return json({ since, clips: (j.data || []).sort((a, b2) => new Date(b2.created_at) - new Date(a.created_at)).map((c) => ({ id: c.id, url: c.url, title: c.title, creator: c.creator_name, views: c.view_count, created_at: c.created_at, duration: c.duration, thumb: c.thumbnail_url, inQueue: have.has('https://clips.twitch.tv/' + c.id) })) });
+    }
+    throw new HttpError('Unbekannte Aktion.', 404);
   }
   if (p === '/api/twitch/eventsub-setup' && m === 'POST') { await requireUser(req, env, 'owner'); const r = await setupEventSub(env); return json({ ok: true, ...r }); }
   if (p === '/api/twitch/track' && m === 'POST') { await autoTrack(env, ctx); return json({ ok: true }); }
@@ -786,7 +888,7 @@ async function route(req, env, url, ctx) {
       q('SELECT * FROM giveaways ORDER BY id DESC'), q('SELECT * FROM entries ORDER BY id'), q('SELECT * FROM requests ORDER BY id DESC LIMIT 300'), q('SELECT id,name,type,size,folder,created_by,created_at FROM files ORDER BY id DESC')
     ]);
     const integ = await getInteg(env);
-    const integrations = { discord: !!integ.discord_webhook, discord_hint: integ.discord_webhook ? mask(integ.discord_webhook) : '', discord_events: integ.discord_events || {}, twitch: !!(integ.twitch_client_id && integ.twitch_client_secret), twitch_client_id: u.role === 'owner' ? (integ.twitch_client_id || '') : '', twitch_login: integ.twitch_login || 'g_fragger', bc_connected: !!integ.bc_refresh, bc_login: integ.bc_login || '', auto_log: integ.auto_log !== false, eventsub: !!integ.es_secret && !!integ.bc_id };
+    const integrations = { discord: !!integ.discord_webhook, discord_hint: integ.discord_webhook ? mask(integ.discord_webhook) : '', discord_events: integ.discord_events || {}, twitch: !!(integ.twitch_client_id && integ.twitch_client_secret), twitch_client_id: u.role === 'owner' ? (integ.twitch_client_id || '') : '', twitch_login: integ.twitch_login || 'g_fragger', bc_connected: !!integ.bc_refresh, bc_login: integ.bc_login || '', bc_missing: integ.bc_refresh ? BC_SCOPES.filter((sc) => !(integ.bc_scopes || []).includes(sc)).length : 0, auto_log: integ.auto_log !== false, eventsub: !!integ.es_secret && !!integ.bc_id };
     const [posts, campaigns, ideas, kpis, templates, notes, users, activity] = await Promise.all([
       q('SELECT * FROM posts ORDER BY COALESCE(date,"9999"), COALESCE(time,"")'), q('SELECT * FROM campaigns ORDER BY created_at DESC'),
       q('SELECT * FROM ideas ORDER BY created_at DESC'), q('SELECT * FROM kpis ORDER BY date'), q('SELECT * FROM templates ORDER BY name'),

@@ -719,73 +719,240 @@ function liveBanner() {
 }
 const canBC = () => !!MGR?.connected;
 function mgrTop() {
-  const t = TW, sess = MGR?.session, live = !!t?.live;
+  const t = TW, sess = MGR?.session, live = !!t?.live, sm = MGR?.summary || {};
   const box = (v, l, cls = '') => `<div class="mt ${cls}"><b>${v}</b><small>${l}</small></div>`;
   return `${box(`<span id="oaup">${uptime()}</span>`, 'Sitzung')}${box(live ? fmtN(t.viewers) : '0', 'Zuschauer', live ? 'red' : '')}${box(t?.followers != null ? fmtN(t.followers) : '–', sess?.new_followers ? `Follower <em>+${sess.new_followers}</em>` : 'Follower')}${box(sess?.peak != null ? fmtN(sess.peak) : '–', 'Peak')}${box(sess?.avg != null ? fmtN(sess.avg) : '–', 'Ø Zuschauer')}
-    <div class="mt st ${live ? 'on' : ''}"><b>${live ? '● LIVE' : 'Offline'}</b><small>${live ? esc(t.game || '') : 'Twitch'}</small></div>
-    <div class="mt"><b style="font-size:14px">${MGR?.auto_log === false ? 'Aus' : '✓ Auto-Log'}</b><small>${MGR?.auto_log === false ? 'Stream-Log manuell' : 'alle 5 Min.'}</small></div>`;
+    ${box(live ? fmtN(sm.subs || 0) : '–', 'Subs (Stream)')}${box(live ? fmtN(sm.bits || 0) : '–', 'Bits (Stream)')}${box(live ? fmtN(sm.raids || 0) : '–', 'Raids (Stream)')}
+    <div class="mt st ${live ? 'on' : ''}"><b>${live ? '● LIVE' : 'Offline'}</b><small>${live ? esc(mapG(t.game) || '') : 'Twitch'}</small></div>`;
 }
 function mgrInfo() {
   const c = MGR?.channel, t = TW;
   const title = c?.title || t?.title || '–', game = c?.game_name || t?.game || '–', tags = c?.tags || [];
-  return `<div class="card"><div class="hd"><h3>Stream-Info</h3>${canBC() && isAdmin() ? `<button class="btn sm" data-act="m-info">${I.edit}Bearbeiten</button>` : ''}</div><div class="bd" style="display:grid;gap:8px"><b style="font-size:15px;line-height:1.4">${esc(title)}</b><div class="row" style="gap:6px">${gamePill(mapG(game)) || `<span class="pill">${esc(game)}</span>`}${tags.slice(0, 8).map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div>${!canBC() ? '<small class="muted">Titel/Kategorie ändern geht, sobald G_Fragger Twitch verbunden hat.</small>' : ''}</div></div>`;
+  return `<div class="card"><div class="hd"><h3>Stream-Info</h3>${canBC() && isAdmin() ? `<button class="btn sm" data-act="m-info">${I.edit}Bearbeiten</button>` : ''}</div><div class="bd" style="display:grid;gap:8px"><b style="font-size:15px;line-height:1.4">${esc(title)}</b><div class="row" style="gap:6px">${gamePill(mapG(game)) || `<span class="pill">${esc(game)}</span>`}${tags.slice(0, 8).map((x) => `<span class="pill">${esc(x)}</span>`).join('')}</div></div></div>`;
 }
 const mapG = (g) => /rainbow\s*six/i.test(g || '') ? 'Rainbow Six Siege' : /fc\s*2\d|fifa/i.test(g || '') ? 'EA Sports FC 27' : g;
-function mgrActions() {
-  const a = canBC(), ad = isAdmin(), live = !!TW?.live;
-  const tile = (act, icon, label, color, on = true, hint = '') => `<button class="qa" style="--c:${color}" data-act="${act}" ${on ? '' : 'disabled'} title="${esc(hint)}">${icon}<span>${label}</span></button>`;
-  return `<div class="card"><div class="hd"><h3>Schnelle Aktionen</h3>${!a ? '<small style="color:var(--or)">Twitch-Freigabe fehlt</small>' : ''}</div><div class="bd"><div class="qas">
-    ${tile('m-info', I.edit, 'Stream-Info bearbeiten', '#9147ff', a && ad, 'Titel, Kategorie, Tags')}
-    ${tile('m-marker', I.pin, 'Marker setzen', '#ff5fd2', a && live, 'Markiert die Stelle im VOD + Clip-Queue')}
-    ${tile('m-clip', I.clips, 'Clip erstellen', '#3fe3ff', a && live, 'Erstellt einen echten Twitch-Clip')}
-    ${tile('m-raid', I.right, 'Kanal raiden', '#ff8a4c', a && ad && live)}
-    ${tile('m-ad', I.live, 'Werbung schalten', '#ffb020', a && ad && live)}
-    ${tile('m-so', I.up, 'Shoutout', '#3be8a0', a && ad && live)}
-    ${tile('oa-mark', I.fire, 'Moment → Clip-Queue', '#b48aff', live, 'Ohne Twitch-Freigabe: nur Zeitstempel')}
-    <a class="qa" style="--c:#7c8bff" href="https://dashboard.twitch.tv/u/${esc(chan())}/stream-manager" target="_blank" rel="noopener">${I.ext}<span>Twitch-Dashboard</span></a>
-  </div>${!a ? `<div class="cta-bc">${I.shield}<div><b>Für Titel, Clips, Marker, Raids & Live-Events</b><span>muss G_Fragger einmal Twitch verbinden.</span></div>${isOwner() ? `<button class="btn sm p" data-nav="integ">Einrichten</button>` : ''}</div>` : ''}</div></div>`;
+
+// Zuschauer-Diagramm
+function mgrChart() {
+  const pts = (MGR?.samples || []).map((s) => ({ t: new Date(s.at).getTime(), v: s.viewers }));
+  if (TW?.live) pts.push({ t: Date.now(), v: TW.viewers });
+  if (pts.length < 2) return `<div class="card"><div class="hd"><h3>Zuschauer-Verlauf</h3><small>dieser Stream</small></div><div class="bd muted" style="font-size:13px">${TW?.live ? 'Sammle Daten … (alle 5 Minuten ein Messpunkt)' : 'Erscheint, sobald der Stream läuft.'}</div></div>`;
+  const W = 600, H = 150, t0 = pts[0].t, t1 = pts[pts.length - 1].t, mx = Math.max(...pts.map((p) => p.v)) * 1.15 || 10;
+  const X = (t) => (t - t0) / Math.max(1, t1 - t0) * W, Y = (v) => H - v / mx * (H - 10);
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(' ');
+  const pk = pts.reduce((a, b) => (b.v > a.v ? b : a));
+  return `<div class="card"><div class="hd"><h3>Zuschauer-Verlauf</h3><small>Peak ${fmtN(pk.v)} um ${new Date(pk.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</small></div><div class="bd"><div class="vchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Zuschauer-Verlauf"><defs><linearGradient id="vg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3b5c" stop-opacity=".35"/><stop offset="1" stop-color="#ff3b5c" stop-opacity="0"/></linearGradient></defs><path d="${d} L${W} ${H} L0 ${H} Z" fill="url(#vg)"/><path d="${d}" fill="none" stroke="#ff5d6c" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><span class="ymax">${fmtN(Math.round(mx))}</span><span class="x0">${new Date(t0).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span><span class="x1">jetzt</span></div></div></div>`;
 }
+
+// Steuerung (Tabs)
+const TABS = [['act', 'Aktionen'], ['poll', 'Umfrage'], ['pred', 'Vorhersage'], ['chat', 'Chat'], ['pts', 'Kanalpunkte'], ['ads', 'Werbung'], ['mod', 'Moderation'], ['clips', 'Clips']];
+let CTL = {};
+const needBC = () => `<div class="cta-bc">${I.shield}<div><b>Twitch-Freigabe fehlt</b><span>G_Fragger muss unter Integrationen einmal „Mit Twitch verbinden“ klicken.</span></div>${isOwner() ? `<button class="btn sm p" data-nav="integ">Einrichten</button>` : ''}</div>`;
+const needNew = () => MGR?.missing?.length && canBC() ? `<div class="cta-bc" style="margin-bottom:12px">${I.shield}<div><b>Neue Funktionen freischalten</b><span>${MGR.missing.length} neue Twitch-Rechte nötig – einmal neu verbinden.</span></div>${isOwner() ? `<a class="btn sm p" href="/api/twitch/connect">Neu verbinden</a>` : ''}</div>` : '';
+function ctlCard() { const t = V.mtab || 'act'; return `<div class="card ctl"><div class="tabs ctlt">${TABS.map(([k, l]) => `<button class="${t === k ? 'on' : ''}" data-act="m-tab" data-v="${k}">${l}</button>`).join('')}</div><div class="bd" id="ctl-body">${ctlBody()}</div></div>`; }
+function ctlBody() {
+  const t = V.mtab || 'act', live = !!TW?.live, ad = isAdmin();
+  if (t === 'act') {
+    const a = canBC();
+    const tile = (act, icon, label, color, on = true, hint = '') => `<button class="qa" style="--c:${color}" data-act="${act}" ${on ? '' : 'disabled'} title="${esc(hint)}">${icon}<span>${label}</span></button>`;
+    return needNew() + `<div class="qas">${tile('m-info', I.edit, 'Stream-Info bearbeiten', '#9147ff', a && ad)}${tile('m-marker', I.pin, 'Marker setzen', '#ff5fd2', a && live)}${tile('m-clip', I.clips, 'Clip erstellen', '#3fe3ff', a && live)}${tile('m-raid', I.right, 'Kanal raiden', '#ff8a4c', a && ad && live)}${tile('m-ad', I.live, 'Werbung schalten', '#ffb020', a && ad && live)}${tile('m-so', I.up, 'Shoutout', '#3be8a0', a && ad && live)}${tile('oa-mark', I.fire, 'Moment → Clip-Queue', '#b48aff', live)}<a class="qa" style="--c:#7c8bff" href="https://dashboard.twitch.tv/u/${esc(chan())}/stream-manager" target="_blank" rel="noopener">${I.ext}<span>Twitch-Dashboard</span></a></div>${a ? '' : needBC()}`;
+  }
+  if (!canBC()) return needBC();
+  const lock = !ad ? '<p class="muted" style="font-size:13px">Nur Owner und Admins können hier etwas ändern.</p>' : '';
+  if (t === 'poll') return needNew() + lock + `<form class="ctlf" id="pollf"><label class="f">Frage <small>max. 60 Zeichen</small><input id="pq" maxlength="60" required placeholder="z. B. Welche Map als Nächstes?"></label><div class="opts" id="popts">${[0, 1].map((i) => `<input class="po2" maxlength="25" placeholder="Antwort ${i + 1}" ${i < 2 ? 'required' : ''}>`).join('')}</div><div class="row"><button type="button" class="btn sm ghost" data-act="m-addopt" data-max="5">${I.plus}Antwort</button><select id="pdur" style="width:auto"><option value="60">1 Min.</option><option value="120" selected>2 Min.</option><option value="180">3 Min.</option><option value="300">5 Min.</option><option value="600">10 Min.</option></select><input id="ppts" type="number" min="0" placeholder="Extra-Stimmen für Kanalpunkte (optional)" style="width:280px"><button class="btn p" ${ad ? '' : 'disabled'}>${I.send}Umfrage starten</button></div></form><div id="ctl-live">${pollLive()}</div>`;
+  if (t === 'pred') return needNew() + lock + `<form class="ctlf" id="predf"><label class="f">Frage <small>max. 45 Zeichen</small><input id="prq" maxlength="45" required placeholder="z. B. Gewinnen wir die Runde?"></label><div class="opts" id="popts"><input class="po2" maxlength="25" value="Ja" required><input class="po2" maxlength="25" value="Nein" required></div><div class="row"><button type="button" class="btn sm ghost" data-act="m-addopt" data-max="10">${I.plus}Antwort</button><select id="prw" style="width:auto"><option value="60">1 Min. Tippzeit</option><option value="120" selected>2 Min. Tippzeit</option><option value="300">5 Min. Tippzeit</option><option value="600">10 Min. Tippzeit</option></select><button class="btn p" ${ad ? '' : 'disabled'}>${I.send}Vorhersage starten</button></div></form><div id="ctl-live">${predLive()}</div>`;
+  if (t === 'chat') { const cs = CTL.chat;
+    const sw = (k, l, extra = '') => `<label class="row cs" style="gap:12px;flex-wrap:nowrap"><span class="switch"><input type="checkbox" data-cm="${k}" ${cs?.[k] ? 'checked' : ''} ${ad && cs ? '' : 'disabled'}><span></span></span><span style="flex:1">${l}</span>${extra}</label>`;
+    return needNew() + lock + `<div class="g2"><div style="display:grid;gap:10px"><b>Chat-Modi</b>${cs ? '' : '<span class="muted"><span class="spin"></span> Lade …</span>'}
+      ${sw('emote_mode', 'Nur Emotes')}${sw('follower_mode', 'Nur Follower', `<select data-cmv="follower_mode_duration" style="width:auto;height:32px;font-size:13px" ${ad ? '' : 'disabled'}>${[[0, 'sofort'], [10, '10 Min.'], [60, '1 Std.'], [1440, '1 Tag'], [10080, '1 Woche']].map(([v, l]) => `<option value="${v}"${(cs?.follower_mode_duration ?? 0) == v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+      ${sw('subscriber_mode', 'Nur Subs')}${sw('slow_mode', 'Slow-Mode', `<select data-cmv="slow_mode_wait_time" style="width:auto;height:32px;font-size:13px" ${ad ? '' : 'disabled'}>${[3, 5, 10, 20, 30, 60, 120].map((v) => `<option value="${v}"${(cs?.slow_mode_wait_time || 30) == v ? ' selected' : ''}>${v} s</option>`).join('')}</select>`)}${sw('unique_chat_mode', 'Keine Wiederholungen (Unique)')}
+      <button class="btn danger sm" data-act="m-clear" style="justify-self:start" ${ad ? '' : 'disabled'}>${I.trash}Chat leeren</button></div>
+      <div style="display:grid;gap:14px;align-content:start"><form class="ctlf" id="sendf"><label class="f">Nachricht als ${esc(MGR?.bc_login || 'G_Fragger')} senden<div class="row" style="flex-wrap:nowrap"><input id="smsg" maxlength="500" required placeholder="z. B. Danke für den Raid! ❤️"><button class="btn p" ${ad ? '' : 'disabled'}>${I.send}</button></div></label></form>
+      <form class="ctlf" id="annf"><label class="f">Ankündigung (farbige Box im Chat)<input id="amsg" maxlength="500" required placeholder="z. B. Giveaway läuft – Link auf der Website!"></label><div class="row">${['primary', 'purple', 'blue', 'green', 'orange'].map((c, i) => `<label class="acol"><input type="radio" name="acol" value="${c}" ${i ? '' : 'checked'}><span style="--c:${{ primary: '#9147ff', purple: '#a970ff', blue: '#3fa9ff', green: '#3be8a0', orange: '#ffb020' }[c]}"></span></label>`).join('')}<button class="btn" style="margin-left:auto" ${ad ? '' : 'disabled'}>${I.send}Ankündigen</button></div></form></div></div>`; }
+  if (t === 'pts') { const R = CTL.pts;
+    if (!R) return '<span class="muted"><span class="spin"></span> Lade Kanalpunkte …</span>';
+    const open = R.redemptions.filter((e) => !e.done);
+    return needNew() + lock + `<div class="g2"><div style="display:grid;gap:8px;align-content:start"><div class="row" style="justify-content:space-between"><b>Belohnungen</b><button class="btn sm" data-act="m-rnew" ${ad ? '' : 'disabled'}>${I.plus}Neu</button></div>${R.rewards.length ? R.rewards.map((r) => `<div class="rw" style="--c:${esc(r.color || '#8b3dff')}"><span class="rc">${r.image ? `<img src="${esc(r.image)}" alt="">` : '🎯'}</span><div style="min-width:0;flex:1"><b>${esc(r.title)}</b><small>${fmtN(r.cost)} Punkte${r.manageable ? '' : ' · nur bei Twitch änderbar'}</small></div><span class="switch"><input type="checkbox" data-rw="${esc(r.id)}" ${r.enabled ? 'checked' : ''} ${r.manageable && ad ? '' : 'disabled'}><span></span></span>${r.manageable && ad ? `<button class="btn sm icon ghost" data-act="m-rdel" data-id="${esc(r.id)}" title="Löschen">${I.trash}</button>` : ''}</div>`).join('') : '<span class="muted">Noch keine Belohnungen.</span>'}</div>
+      <div style="display:grid;gap:8px;align-content:start"><b>Einlösungen <span class="muted" style="font-weight:500">${open.length} offen</span></b>${R.redemptions.length ? R.redemptions.slice(0, 25).map((e) => redRow(e)).join('') : '<span class="muted">Noch nichts eingelöst. Neue Einlösungen erscheinen live.</span>'}</div></div>`; }
+  if (t === 'ads') return needNew() + lock + `<div id="ctl-live">${adsLive()}</div><div class="row" style="margin-top:14px">${[30, 60, 90, 180].map((x) => `<button class="btn" data-act="m-adnow" data-v="${x}" ${ad && live ? '' : 'disabled'}>${x} s Werbung</button>`).join('')}<button class="btn p" data-act="m-snooze" ${ad && live ? '' : 'disabled'}>⏰ Nächste Werbung +5 Min.</button></div>`;
+  if (t === 'mod') { const D = CTL.mod;
+    if (!D) return '<span class="muted"><span class="spin"></span> Lade Chatter …</span>';
+    const q = (V.modq || '').toLowerCase(), L = D.chatters.filter((c) => !q || c.login.includes(q) || c.name.toLowerCase().includes(q)).sort((a, b) => (b.me - a.me) || (b.mod - a.mod) || (b.vip - a.vip) || a.login.localeCompare(b.login));
+    return needNew() + lock + `<div class="g2"><div style="display:grid;gap:8px;align-content:start"><div class="row" style="justify-content:space-between"><b>Im Chat <span class="muted" style="font-weight:500">${fmtN(D.total)}</span></b><button class="btn sm ghost" data-act="m-modref">Aktualisieren</button></div><input id="modq" placeholder="Nutzer suchen …" value="${esc(V.modq || '')}"><div class="chl">${L.slice(0, 200).map((c) => `<div class="chu"><span class="nm">${c.me ? '👑 ' : c.mod ? '🗡️ ' : c.vip ? '💎 ' : ''}<b>${esc(c.name)}</b></span>${!c.me && !c.mod && ad ? `<span class="row" style="gap:4px"><button class="btn sm ghost" data-act="m-to" data-id="${esc(c.id)}" data-l="${esc(c.login)}" data-d="60" title="1 Minute Timeout">1m</button><button class="btn sm ghost" data-act="m-to" data-id="${esc(c.id)}" data-l="${esc(c.login)}" data-d="600" title="10 Minuten Timeout">10m</button><button class="btn sm ghost" data-act="m-to" data-id="${esc(c.id)}" data-l="${esc(c.login)}" data-d="0" title="Bannen" style="color:var(--rd)">Bann</button></span>` : `<small class="muted">${c.me ? 'Streamer' : c.mod ? 'Mod' : c.vip ? 'VIP' : ''}</small>`}</div>`).join('') || '<span class="muted">Niemand gefunden.</span>'}</div>
+      <form class="row ctlf" id="unbanf" style="flex-wrap:nowrap"><input id="unl" placeholder="Bann aufheben: Nutzername" maxlength="30"><button class="btn sm" ${ad ? '' : 'disabled'}>Entbannen</button></form></div>
+      <div style="display:grid;gap:8px;align-content:start"><b>Blockierte Begriffe <span class="muted" style="font-weight:500">${D.terms.length}</span></b><form class="row ctlf" id="termf" style="flex-wrap:nowrap"><input id="tterm" maxlength="100" placeholder="Wort oder Phrase sperren"><button class="btn sm" ${ad ? '' : 'disabled'}>${I.plus}</button></form><div class="row" style="gap:6px">${D.terms.map((x) => `<span class="pill">${esc(x.text)}${ad ? `<button class="btn sm icon ghost" style="width:18px;height:18px" data-act="m-tdel" data-id="${esc(x.id)}" title="Entfernen">${I.x}</button>` : ''}</span>`).join('') || '<span class="muted">Keine.</span>'}</div><small class="muted">Legende: 👑 Streamer · 🗡️ Mod · 💎 VIP</small></div></div>`; }
+  if (t === 'clips') { const C = CTL.clips;
+    if (!C) return '<span class="muted"><span class="spin"></span> Lade Clips …</span>';
+    return `<div class="row" style="justify-content:space-between;margin-bottom:10px"><b>Clips ${TW?.live ? 'aus diesem Stream' : 'der letzten 24 Std.'} <span class="muted" style="font-weight:500">${C.clips.length}</span></b><button class="btn sm ghost" data-act="m-clipref">Aktualisieren</button></div>${C.clips.length ? `<div class="vods" style="border-radius:12px;overflow:hidden">${C.clips.map((c) => `<div class="vod"><a href="${esc(c.url)}" target="_blank" rel="noopener" class="th" style="background-image:url('${esc(c.thumb)}')"><span>${Math.round(c.duration)}s</span></a><div style="min-width:0"><b>${esc(c.title)}</b><small class="muted">von ${esc(c.creator)} · ${ago(c.created_at)} · ${fmtN(c.views)} Aufrufe</small></div>${c.inQueue ? '<span class="pill" style="color:var(--gr)">in Queue</span>' : `<button class="btn sm" data-act="m-clipq" data-url="https://clips.twitch.tv/${esc(c.id)}" data-t="${esc(c.title)}" data-by="${esc(c.creator)}">${I.plus}Queue</button>`}</div>`).join('')}</div>` : '<span class="muted">Noch keine Clips. Clips von Zuschauern erscheinen hier automatisch.</span>'}`; }
+  return '';
+}
+function redRow(e) { const d = e.data || {}; return `<div class="rd${e.done ? ' done' : ''}"><div style="min-width:0;flex:1"><b>${esc(e.user_name)}</b> <span class="muted">→ ${esc(d.reward?.title || 'Belohnung')}</span>${d.user_input ? `<small>„${esc(d.user_input)}“</small>` : ''}<small class="muted">${ago(e.created_at)}</small></div>${e.done ? `<button class="btn sm ghost" data-act="m-red" data-id="${e.id}" data-s="OPEN" title="Wieder öffnen">↺</button>` : `<button class="btn sm" data-act="m-red" data-id="${e.id}" data-s="FULFILLED" title="Erledigt">${I.check}</button><button class="btn sm ghost" data-act="m-red" data-id="${e.id}" data-s="CANCELED" title="Ablehnen (Punkte zurück, wenn möglich)">${I.x}</button>`}</div>`; }
+const left = (end) => { const s = Math.max(0, Math.round((new Date(end) - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+function pollLive() {
+  const p = CTL.poll; if (!p) return '<p class="muted" style="font-size:13px;margin:14px 0 0">Keine laufende Umfrage.</p>';
+  const tot = p.choices.reduce((a, c) => a + (c.votes || 0), 0), act = p.status === 'ACTIVE', end = new Date(new Date(p.started_at).getTime() + p.duration * 1000);
+  const mx = Math.max(...p.choices.map((c) => c.votes || 0));
+  return `<div class="live-box"><div class="row" style="justify-content:space-between"><b>${esc(p.title)}</b><span class="pill" style="${act ? 'color:#ff5d6c' : ''}">${act ? `läuft · noch <span data-end="${end.toISOString()}">${left(end)}</span>` : { COMPLETED: 'beendet', TERMINATED: 'beendet', ARCHIVED: 'archiviert' }[p.status] || p.status}</span></div>
+    ${p.choices.map((c) => { const pc = tot ? Math.round((c.votes || 0) / tot * 100) : 0; return `<div class="pb${!act && c.votes === mx && mx ? ' win' : ''}"><div class="row" style="justify-content:space-between"><span>${esc(c.title)}</span><b>${pc}% <small class="muted">(${fmtN(c.votes || 0)})</small></b></div><div class="prog" style="height:10px"><i style="width:${pc}%"></i></div></div>`; }).join('')}
+    <div class="row" style="justify-content:space-between"><small class="muted">${fmtN(tot)} Stimmen</small>${act && isAdmin() ? `<button class="btn sm danger" data-act="m-pollend" data-id="${esc(p.id)}">Beenden</button>` : ''}</div></div>`;
+}
+function predLive() {
+  const p = CTL.pred; if (!p) return '<p class="muted" style="font-size:13px;margin:14px 0 0">Keine laufende Vorhersage.</p>';
+  const tot = p.outcomes.reduce((a, o) => a + (o.channel_points || 0), 0), st = p.status, end = new Date(new Date(p.created_at).getTime() + p.prediction_window * 1000);
+  const label = { ACTIVE: `Tippen läuft · noch <span data-end="${end.toISOString()}">${left(end)}</span>`, LOCKED: 'gesperrt – wartet auf Ergebnis', RESOLVED: 'aufgelöst', CANCELED: 'abgebrochen' }[st] || st;
+  return `<div class="live-box"><div class="row" style="justify-content:space-between"><b>${esc(p.title)}</b><span class="pill" style="${st === 'ACTIVE' ? 'color:#ff5d6c' : st === 'LOCKED' ? 'color:var(--or)' : ''}">${label}</span></div>
+    ${p.outcomes.map((o) => { const pc = tot ? Math.round((o.channel_points || 0) / tot * 100) : 0; return `<div class="pb${p.winning_outcome_id === o.id ? ' win' : ''}" style="--c:${o.color === 'PINK' ? '#ff5fd2' : '#3fa9ff'}"><div class="row" style="justify-content:space-between"><span>${esc(o.title)}${p.winning_outcome_id === o.id ? ' 🏆' : ''}</span><b>${pc}% <small class="muted">· ${fmtN(o.users || 0)} Tipps · ${fmtN(o.channel_points || 0)} Punkte</small></b></div><div class="prog" style="height:10px;--c:${o.color === 'PINK' ? '#ff5fd2' : '#3fa9ff'}"><i style="width:${pc}%"></i></div>${(st === 'ACTIVE' || st === 'LOCKED') && isAdmin() ? `<button class="btn sm" data-act="m-predwin" data-id="${esc(p.id)}" data-w="${esc(o.id)}" data-t="${esc(o.title)}" style="margin-top:6px">🏆 „${esc(o.title)}“ hat gewonnen</button>` : ''}</div>`; }).join('')}
+    ${(st === 'ACTIVE' || st === 'LOCKED') && isAdmin() ? `<div class="row">${st === 'ACTIVE' ? `<button class="btn sm" data-act="m-predst" data-id="${esc(p.id)}" data-s="LOCKED">🔒 Tippen sperren</button>` : ''}<button class="btn sm danger" data-act="m-predst" data-id="${esc(p.id)}" data-s="CANCELED">Abbrechen (Punkte zurück)</button></div>` : ''}</div>`;
+}
+function adsLive() {
+  const a = CTL.ads; if (!a) return '<span class="muted"><span class="spin"></span> Lade Werbe-Infos …</span>';
+  const nx = a.next_ad_at ? new Date(+a.next_ad_at * 1000) : null, la = a.last_ad_at ? new Date(+a.last_ad_at * 1000) : null;
+  const pre = +a.preroll_free_time || 0, sz = a.snooze_refresh_at ? new Date(+a.snooze_refresh_at * 1000) : null;
+  const box = (l, v, sub = '') => `<div class="oas"><small>${l}</small><b>${v}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</div>`;
+  return `<div class="adg">${box('Nächste Werbung', nx && nx > Date.now() ? `<span data-end="${nx.toISOString()}">${left(nx)}</span>` : 'nicht geplant', nx ? nx.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '')}${box('Länge', a.duration ? a.duration + ' s' : '–')}${box('Letzte Werbung', la ? la.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '–')}${box('Pre-Roll-frei', pre ? Math.round(pre / 60) + ' Min.' : '0 Min.', 'neue Zuschauer ohne Werbung')}${box('Snoozes übrig', a.snooze_count ?? '–', sz ? 'nächster ab ' + sz.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '')}</div>`;
+}
+async function loadCtl(force = false) {
+  const t = V.mtab || 'act'; if (!canBC() || t === 'act') return;
+  try {
+    if (t === 'poll') CTL.poll = (await api('/twitch/x/poll')).poll;
+    if (t === 'pred') CTL.pred = (await api('/twitch/x/prediction')).prediction;
+    if (t === 'chat' && (force || !CTL.chat)) { CTL.chat = (await api('/twitch/x/chat')).settings; $('#ctl-body').innerHTML = ctlBody(); wireCtl(); return; }
+    if (t === 'pts' && (force || !CTL.pts)) { CTL.pts = await api('/twitch/x/rewards'); $('#ctl-body').innerHTML = ctlBody(); wireCtl(); return; }
+    if (t === 'ads') CTL.ads = (await api('/twitch/x/ads')).ads;
+    if (t === 'mod' && (force || !CTL.mod)) { CTL.mod = await api('/twitch/x/mod'); $('#ctl-body').innerHTML = ctlBody(); wireCtl(); return; }
+    if (t === 'clips' && (force || !CTL.clips)) { CTL.clips = await api('/twitch/x/clips'); $('#ctl-body').innerHTML = ctlBody(); wireCtl(); return; }
+    const lv = $('#ctl-live'); if (lv) lv.innerHTML = t === 'poll' ? pollLive() : t === 'pred' ? predLive() : t === 'ads' ? adsLive() : '';
+  } catch (e) { const lv = $('#ctl-live') || $('#ctl-body'); if (lv) lv.innerHTML = `<div class="cta-bc" style="margin-top:12px">${I.shield}<div><b>Geht gerade nicht</b><span>${esc(e.message)}</span></div></div>`; }
+}
+function wireCtl() {
+  const t = V.mtab || 'act';
+  const opts = () => $$('#popts .po2').map((x) => x.value.trim()).filter(Boolean);
+  if ($('#pollf')) $('#pollf').onsubmit = async (e) => { e.preventDefault(); try { CTL.poll = (await api('/twitch/x/poll', { method: 'POST', body: { title: $('#pq').value, choices: opts(), duration: $('#pdur').value, points: $('#ppts').value } })).poll; toast('Umfrage läuft 📊'); $('#pollf').reset(); $('#ctl-live').innerHTML = pollLive(); } catch (er) { fail(er); } };
+  if ($('#predf')) $('#predf').onsubmit = async (e) => { e.preventDefault(); try { CTL.pred = (await api('/twitch/x/prediction', { method: 'POST', body: { title: $('#prq').value, outcomes: opts(), window: $('#prw').value } })).prediction; toast('Vorhersage läuft 🔮'); $('#ctl-live').innerHTML = predLive(); } catch (er) { fail(er); } };
+  $$('[data-cm]').forEach((c) => c.onchange = async () => { const body = { [c.dataset.cm]: c.checked }; const v = c.closest('.cs').querySelector('[data-cmv]'); if (v && c.checked) body[v.dataset.cmv] = +v.value; try { CTL.chat = (await api('/twitch/x/chat', { method: 'PATCH', body })).settings; toast('Chat-Modus geändert'); } catch (er) { c.checked = !c.checked; fail(er); } });
+  $$('[data-cmv]').forEach((s) => s.onchange = async () => { const c = s.closest('.cs').querySelector('[data-cm]'); if (!c.checked) return; try { CTL.chat = (await api('/twitch/x/chat', { method: 'PATCH', body: { [c.dataset.cm]: true, [s.dataset.cmv]: +s.value } })).settings; toast('Gespeichert'); } catch (er) { fail(er); } });
+  if ($('#sendf')) $('#sendf').onsubmit = async (e) => { e.preventDefault(); try { await api('/twitch/x/send', { method: 'POST', body: { message: $('#smsg').value } }); $('#smsg').value = ''; toast('Nachricht gesendet 💬'); } catch (er) { fail(er); } };
+  if ($('#annf')) $('#annf').onsubmit = async (e) => { e.preventDefault(); try { await api('/twitch/x/announce', { method: 'POST', body: { message: $('#amsg').value, color: $('input[name=acol]:checked').value } }); $('#amsg').value = ''; toast('Ankündigung gesendet 📢'); } catch (er) { fail(er); } };
+  $$('[data-rw]').forEach((c) => c.onchange = async () => { try { await api('/twitch/x/rewards/' + encodeURIComponent(c.dataset.rw), { method: 'PATCH', body: { enabled: c.checked } }); toast(c.checked ? 'Belohnung an' : 'Belohnung aus'); } catch (er) { c.checked = !c.checked; fail(er); } });
+  if ($('#modq')) $('#modq').oninput = (e) => { V.modq = e.target.value; const pos = e.target.selectionStart; $('#ctl-body').innerHTML = ctlBody(); wireCtl(); const f = $('#modq'); f.focus(); f.setSelectionRange(pos, pos); };
+  if ($('#unbanf')) $('#unbanf').onsubmit = async (e) => { e.preventDefault(); const l = $('#unl').value.trim(); if (!l) return; try { await api('/twitch/x/ban', { method: 'DELETE', body: { login: l } }); toast(`${l} entbannt`); $('#unl').value = ''; } catch (er) { fail(er); } };
+  if ($('#termf')) $('#termf').onsubmit = async (e) => { e.preventDefault(); try { await api('/twitch/x/terms', { method: 'POST', body: { text: $('#tterm').value } }); toast('Begriff gesperrt'); await loadCtl(true); } catch (er) { fail(er); } };
+}
+
+// Hype-Erkennung (liest den Chat mit, setzt automatisch Marker)
+const HY = { ws: null, times: [], kw: [], base: 0, warm: 0, last: 0, rate: 0, peak: 0, log: [], on: (() => { try { return localStorage.getItem('gf-hype') !== '0'; } catch { return true; } })(), status: 'aus', sample: [] };
+const HYPE_RE = /\b(kekw|lul|omegalul|pog\w*|wtf|clip|xd+|haha\w*|gg+|ez|wow|krass|digga|was\s*geht|alter|monka\w*|pepega)\b|[!?]{3,}/i;
+function hypeStart() {
+  if (HY.ws && HY.ws.readyState <= 1) return;
+  try {
+    const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443'); HY.ws = ws; HY.status = 'verbinde …';
+    ws.onopen = () => { ws.send('PASS SCHMOOPIIE'); ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 80000)); ws.send('JOIN #' + chan()); HY.status = 'verbunden'; };
+    ws.onmessage = (ev) => { for (const line of String(ev.data).split('\r\n')) { if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue; } const m = line.match(/^:(\w+)!\S+ PRIVMSG #\w+ :(.*)$/); if (!m) continue; const t = Date.now(); HY.times.push(t); if (HYPE_RE.test(m[2])) HY.kw.push(t); HY.sample.push(`${m[1]}: ${m[2]}`.slice(0, 120)); if (HY.sample.length > 30) HY.sample.shift(); } };
+    ws.onclose = () => { HY.status = 'getrennt'; HY.ws = null; };
+    ws.onerror = () => { HY.status = 'Fehler'; };
+  } catch { HY.status = 'nicht möglich'; }
+}
+function hypeStop() { try { HY.ws?.close(); } catch {} HY.ws = null; HY.status = 'aus'; }
+function hypeTick() {
+  const now = Date.now(); HY.times = HY.times.filter((t) => now - t < 10000); HY.kw = HY.kw.filter((t) => now - t < 10000);
+  HY.rate = HY.times.length; HY.peak = Math.max(HY.peak, HY.rate); HY.warm++;
+  const thr = Math.max(10, Math.round(HY.base * 3));
+  const spike = HY.warm > 45 && (HY.rate >= thr || (HY.kw.length >= 6 && HY.rate >= Math.max(6, HY.base * 2)));
+  if (!spike) HY.base = HY.warm < 30 ? (HY.base * (HY.warm - 1) + HY.rate) / Math.max(1, HY.warm) : HY.base * 0.985 + HY.rate * 0.015;
+  if (spike && now - HY.last > 90000 && TW?.live) {
+    HY.last = now; const ts = uptime();
+    HY.log.unshift({ at: now, rate: HY.rate, ts }); HY.log = HY.log.slice(0, 6);
+    if (HY.on && canBC()) api('/twitch/marker', { method: 'POST', body: { auto: true, toQueue: true, description: `Auto-Hype: ${HY.rate} Nachrichten in 10 s`, note: 'Chat-Ausschnitt:\n' + HY.sample.slice(-8).join('\n') } }).then((r) => { if (!r.skipped) { toast(`🔥 Hype erkannt (${ts}) – Marker gesetzt`); load(true); } }).catch(() => {});
+  }
+  const el = $('#hype'); if (el) el.innerHTML = hypeHtml(thr);
+}
+function hypeHtml(thr = Math.max(10, Math.round(HY.base * 3))) {
+  const pc = Math.min(100, Math.round(HY.rate / thr * 100)), hot = pc >= 100;
+  return `<div class="row" style="justify-content:space-between"><div class="row" style="gap:10px"><span class="hyf${hot ? ' hot' : ''}">🔥</span><div><b style="font:800 22px var(--disp)">${HY.rate}</b> <span class="muted" style="font-size:13px">Nachr. / 10 s · normal ~${Math.round(HY.base)}</span></div></div><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="hyon" ${HY.on ? 'checked' : ''}><span></span></span>Auto-Marker</label></div>
+    <div class="hyb"><i style="width:${pc}%"></i><span style="left:100%"></span></div>
+    <div class="row" style="justify-content:space-between;font-size:12px" class="muted"><span class="muted">Chat: ${esc(HY.status)}${HY.warm < 45 && HY.ws ? ' · lernt noch …' : ''}</span><span class="muted">${HY.log.length ? 'Zuletzt: ' + HY.log.map((l) => `${l.ts} (${l.rate})`).join(', ') : 'Noch kein Hype erkannt'}</span></div>
+    ${!canBC() ? '<small class="muted">Marker brauchen die Twitch-Freigabe – ohne sie wird nur angezeigt.</small>' : ''}`;
+}
+
 let FEEDF = 'all';
 function mgrFeed() {
   const ev = (MGR?.events || []).filter((e) => !(e.type === 'channel.subscribe' && e.data?.is_gift));
   const follows = (MGR?.followers || []).map((f) => ({ type: 'channel.follow', user_name: f.name, created_at: f.at, data: {} }));
   const seen = new Set(), all = [...ev, ...follows].filter((e) => { const k = e.type + e.user_name + String(e.created_at).slice(0, 15); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  const K = { 'channel.follow': ['follow', '❤️', 'folgt jetzt', '#ff5fd2'], 'channel.subscribe': ['sub', '⭐', 'hat abonniert', '#a970ff'], 'channel.subscription.message': ['sub', '⭐', 'Resub', '#a970ff'], 'channel.subscription.gift': ['sub', '🎁', 'verschenkt Subs', '#a970ff'], 'channel.cheer': ['bits', '💎', 'Bits', '#3fe3ff'], 'channel.raid': ['raid', '🚀', 'Raid', '#ff8a4c'] };
+  const K = { 'channel.follow': ['follow', '❤️', '#ff5fd2'], 'channel.subscribe': ['sub', '⭐', '#a970ff'], 'channel.subscription.message': ['sub', '⭐', '#a970ff'], 'channel.subscription.gift': ['sub', '🎁', '#a970ff'], 'channel.cheer': ['bits', '💎', '#3fe3ff'], 'channel.raid': ['raid', '🚀', '#ff8a4c'], 'channel.channel_points_custom_reward_redemption.add': ['pts', '🎯', '#ffb020'] };
   const L = all.filter((e) => FEEDF === 'all' || K[e.type]?.[0] === FEEDF).slice(0, 60);
   const detail = (e) => { const d = e.data || {};
-    if (e.type === 'channel.subscribe') return `Tier ${String(d.tier || '1000')[0]}`;
-    if (e.type === 'channel.subscription.message') return `${d.cumulative_months} Monate${d.message?.text ? ' · „' + esc(d.message.text) + '“' : ''}`;
-    if (e.type === 'channel.subscription.gift') return `${d.total} Subs verschenkt`;
+    if (e.type === 'channel.subscribe') return `hat abonniert · Tier ${String(d.tier || '1000')[0]}`;
+    if (e.type === 'channel.subscription.message') return `Resub · ${d.cumulative_months} Monate${d.message?.text ? ' · „' + esc(d.message.text) + '“' : ''}`;
+    if (e.type === 'channel.subscription.gift') return `verschenkt ${d.total} Subs`;
     if (e.type === 'channel.cheer') return `${fmtN(d.bits)} Bits${d.message ? ' · „' + esc(d.message) + '“' : ''}`;
-    if (e.type === 'channel.raid') return `mit ${fmtN(d.viewers)} Zuschauern`;
+    if (e.type === 'channel.raid') return `raidet mit ${fmtN(d.viewers)} Zuschauern`;
+    if (e.type.includes('redemption')) return `löst „${esc(d.reward?.title || 'Belohnung')}“ ein${d.user_input ? ' · „' + esc(d.user_input) + '“' : ''}`;
     return 'folgt jetzt'; };
-  return `<div class="card feedc"><div class="hd"><h3>Aktivitätsfeed</h3><div class="seg sm">${[['all', 'Alle'], ['follow', 'Follows'], ['sub', 'Subs'], ['bits', 'Bits'], ['raid', 'Raids']].map(([k, l]) => `<button class="${FEEDF === k ? 'on' : ''}" data-act="m-feed" data-v="${k}">${l}</button>`).join('')}</div></div>
-    <div class="feedl">${L.length ? L.map((e) => { const k = K[e.type] || ['', '•', e.type, '#888']; return `<div class="fi2" style="--c:${k[3]}"><span class="ic">${k[1]}</span><div style="min-width:0"><b>${esc(e.user_name || 'Jemand')}</b><small>${detail(e)}</small></div><time>${ago(e.created_at)}</time></div>`; }).join('')
-      : `<div class="quiet"><b>Es ist ruhig. Zu ruhig …</b><span>${canBC() ? 'Hier erscheinen neue Follower, Subs, Bits und Raids – live.' : 'Sobald G_Fragger Twitch verbunden hat, erscheinen hier Follower, Subs, Bits und Raids live.'}</span></div>`}</div></div>`;
+  return `<div class="card hypec"><div class="hd"><h3>Hype-Meter</h3><small>setzt bei Chat-Explosion automatisch Marker</small></div><div class="bd" id="hype">${hypeHtml()}</div></div>
+    <div class="card feedc"><div class="hd"><h3>Aktivitätsfeed</h3><div class="seg sm">${[['all', 'Alle'], ['follow', 'Follows'], ['sub', 'Subs'], ['bits', 'Bits'], ['raid', 'Raids'], ['pts', 'Punkte']].map(([k, l]) => `<button class="${FEEDF === k ? 'on' : ''}" data-act="m-feed" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="feedl">${L.length ? L.map((e) => { const k = K[e.type] || ['', '•', '#888'], red = e.type.includes('redemption') && e.id; return `<div class="fi2${e.done ? ' done' : ''}" style="--c:${k[2]}"><span class="ic">${k[1]}</span><div style="min-width:0"><b>${esc(e.user_name || 'Jemand')}</b><small>${detail(e)}</small></div><div style="display:grid;justify-items:end;gap:4px"><time>${ago(e.created_at)}</time>${red && !e.done && isAdmin() ? `<button class="btn sm" data-act="m-red" data-id="${e.id}" data-s="FULFILLED" title="Erledigt" style="height:26px">${I.check}</button>` : red && e.done ? '<small class="muted">✓ erledigt</small>' : ''}</div></div>`; }).join('')
+      : `<div class="quiet"><b>Es ist ruhig. Zu ruhig …</b><span>${canBC() ? 'Hier erscheinen neue Follower, Subs, Bits, Raids und Kanalpunkte – live.' : 'Sobald G_Fragger Twitch verbunden hat, erscheinen hier Follower, Subs, Bits und Raids live.'}</span></div>`}</div></div>`;
 }
 function vOnair() {
   if (!S.integrations?.twitch) return ph('Stream-Manager', 'Alles für den Stream an einem Ort.') + twCard(null);
   const c = chan(), chat = V.oachat !== false;
-  return `<div class="mgr-h"><div><h1>Stream-Manager</h1><p class="muted">Vorschau, Chat, Live-Events und Aktionen – wie bei Twitch, nur fürs Team.</p></div><div class="row"><div class="seg"><button class="${chat ? 'on' : ''}" data-act="oa-chat" data-v="1">Mit Chat</button><button class="${chat ? '' : 'on'}" data-act="oa-chat" data-v="0">Ohne Chat</button></div><button class="btn" data-act="m-refresh">${I.left}Aktualisieren</button></div></div>
+  return `<div class="mgr-h"><div><h1>Stream-Manager</h1><p class="muted">Vorschau, Chat, Live-Events und Steuerung – wie bei Twitch, nur fürs Team.</p></div><div class="row"><div class="seg"><button class="${chat ? 'on' : ''}" data-act="oa-chat" data-v="1">Mit Chat</button><button class="${chat ? '' : 'on'}" data-act="oa-chat" data-v="0">Ohne Chat</button></div><button class="btn" data-act="m-refresh">${I.left}Aktualisieren</button></div></div>
     <div class="mtop" id="mgr-top">${mgrTop()}</div>
     <div class="mgrid${chat ? '' : ' nochat'}" id="oaplayer">
       <div class="mcol"><div class="card prev"><div class="hd"><h3>Stream-Vorschau</h3>${TW?.live ? '<span class="pill onair"><i></i>LIVE</span>' : '<span class="pill">OFFLINE</span>'}</div><div class="oaplay"><iframe src="https://player.twitch.tv/?channel=${encodeURIComponent(c)}&parent=${host()}&muted=true&autoplay=true" allowfullscreen allow="autoplay; fullscreen; picture-in-picture" title="Twitch-Stream ${esc(c)}"></iframe></div></div>
-        <div id="mgr-info">${mgrInfo()}</div><div id="mgr-actions">${mgrActions()}</div></div>
+        <div id="mgr-ctl">${ctlCard()}</div><div id="mgr-chart">${mgrChart()}</div><div id="mgr-info">${mgrInfo()}</div></div>
       <div class="mcol" id="mgr-feed">${mgrFeed()}</div>
       ${chat ? `<div class="mcol chatcol"><div class="card chatc"><div class="hd"><h3>Chat</h3><a class="btn sm ghost" href="https://www.twitch.tv/popout/${encodeURIComponent(c)}/chat?popout=" target="_blank" rel="noopener">${I.ext}</a></div><div class="chatf"><iframe src="https://www.twitch.tv/embed/${encodeURIComponent(c)}/chat?parent=${host()}&darkpopout" title="Twitch-Chat ${esc(c)}"></iframe></div></div></div>` : ''}
     </div>`;
 }
-function mgrUpdate() { if (!$('#oaplayer')) return; $('#mgr-top').innerHTML = mgrTop(); $('#mgr-info').innerHTML = mgrInfo(); $('#mgr-actions').innerHTML = mgrActions(); $('#mgr-feed').innerHTML = mgrFeed(); renderNav(); }
+function mgrUpdate() {
+  if (!$('#oaplayer')) return;
+  $('#mgr-top').innerHTML = mgrTop(); $('#mgr-info').innerHTML = mgrInfo(); $('#mgr-chart').innerHTML = mgrChart();
+  const fl = $('#mgr-feed .feedl'), st = fl?.scrollTop || 0; $('#mgr-feed').innerHTML = mgrFeed(); if ($('#mgr-feed .feedl')) $('#mgr-feed .feedl').scrollTop = st; wireHype();
+  if ((V.mtab || 'act') === 'act') { $('#ctl-body').innerHTML = ctlBody(); }
+  renderNav();
+}
+function wireHype() { const c = $('#hyon'); if (c) c.onchange = () => { HY.on = c.checked; try { localStorage.setItem('gf-hype', HY.on ? '1' : '0'); } catch {} toast(HY.on ? 'Auto-Marker an' : 'Auto-Marker aus'); }; }
 let oaTimer = null;
 after.onair = () => {
-  clearInterval(oaTimer);
+  clearInterval(oaTimer); hypeStart(); wireHype(); wireCtl(); loadCtl();
   let n = 0;
-  const tick = async () => { if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); return; } if (n % 15 === 0) { await getMGR(); mgrUpdate(); } else if ($('#oaup')) $('#oaup').textContent = uptime(); n++; };
+  const tick = async () => {
+    if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); hypeStop(); return; }
+    hypeTick();
+    if (n % 15 === 0) { await getMGR(); mgrUpdate(); }
+    if (n % 5 === 0 && ['poll', 'pred', 'ads'].includes(V.mtab)) loadCtl();
+    if ($('#oaup')) $('#oaup').textContent = uptime();
+    $$('[data-end]').forEach((x) => x.textContent = left(x.dataset.end));
+    n++;
+  };
   tick(); oaTimer = setInterval(tick, 1000);
 };
 A['oa-chat'] = (b) => { V.oachat = b.dataset.v === '1'; $('#oaplayer')?.remove(); render(); };
-A['m-refresh'] = async () => { await getMGR(true); mgrUpdate(); toast('Aktualisiert'); };
-A['m-feed'] = (b) => { FEEDF = b.dataset.v; $('#mgr-feed').innerHTML = mgrFeed(); };
+A['m-refresh'] = async () => { await getMGR(true); mgrUpdate(); CTL = {}; $('#ctl-body').innerHTML = ctlBody(); wireCtl(); loadCtl(true); toast('Aktualisiert'); };
+A['m-feed'] = (b) => { FEEDF = b.dataset.v; $('#mgr-feed').innerHTML = mgrFeed(); wireHype(); };
+A['m-tab'] = (b) => { V.mtab = b.dataset.v; $$('.ctlt button').forEach((x) => x.classList.toggle('on', x === b)); $('#ctl-body').innerHTML = ctlBody(); wireCtl(); loadCtl(true); };
+A['m-addopt'] = (b) => { const box = $('#popts'), n = box.children.length; if (n >= +b.dataset.max) return toast(`Maximal ${b.dataset.max} Antworten`, { err: true }); box.insertAdjacentHTML('beforeend', `<input class="po2" maxlength="25" placeholder="Antwort ${n + 1}">`); box.lastElementChild.focus(); };
+A['m-pollend'] = async (b) => { try { CTL.poll = (await api('/twitch/x/poll', { method: 'PATCH', body: { id: b.dataset.id } })).poll; $('#ctl-live').innerHTML = pollLive(); toast('Umfrage beendet'); } catch (e) { fail(e); } };
+A['m-predst'] = async (b) => { if (b.dataset.s === 'CANCELED' && !(await confirmDlg('Vorhersage abbrechen?', 'Alle bekommen ihre Kanalpunkte zurück.', 'Abbrechen'))) return; try { CTL.pred = (await api('/twitch/x/prediction', { method: 'PATCH', body: { id: b.dataset.id, status: b.dataset.s } })).prediction; $('#ctl-live') && ($('#ctl-live').innerHTML = predLive()); toast(b.dataset.s === 'LOCKED' ? 'Tippen gesperrt 🔒' : 'Vorhersage abgebrochen'); } catch (e) { fail(e); } };
+A['m-predwin'] = async (b) => { if (!(await confirmDlg('Ergebnis festlegen?', `„${b.dataset.t}“ hat gewonnen – die Punkte werden verteilt. Das lässt sich nicht rückgängig machen.`, 'Festlegen'))) return; try { CTL.pred = (await api('/twitch/x/prediction', { method: 'PATCH', body: { id: b.dataset.id, status: 'RESOLVED', winner: b.dataset.w } })).prediction; $('#ctl-live') && ($('#ctl-live').innerHTML = predLive()); confetti(); toast('Vorhersage aufgelöst 🏆'); } catch (e) { fail(e); } };
+A['m-clear'] = async () => { if (!(await confirmDlg('Chat leeren?', 'Alle Nachrichten im Twitch-Chat werden für alle ausgeblendet.', 'Leeren'))) return; try { await api('/twitch/x/clear', { method: 'POST' }); toast('Chat geleert 🧹'); } catch (e) { fail(e); } };
+A['m-rnew'] = () => modal({ title: 'Neue Kanalpunkte-Belohnung', body: `<label class="f">Titel<input id="rwt" required maxlength="45" placeholder="z. B. Map aussuchen"></label><div class="g2"><label class="f">Kosten<input id="rwc" type="number" min="1" value="1000" required></label><label class="f">Farbe<input id="rwf" type="color" value="#8b3dff"></label></div><label class="f">Beschreibung <small>optional</small><input id="rwp" maxlength="200"></label><label class="row" style="gap:12px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="rwi"><span></span></span>Zuschauer muss Text eingeben</label>`,
+  ok: 'Anlegen', onOk: async (m) => { await api('/twitch/x/rewards', { method: 'POST', body: { title: $('#rwt', m).value, cost: $('#rwc', m).value, color: $('#rwf', m).value, prompt: $('#rwp', m).value, input: $('#rwi', m).checked } }); toast('Belohnung angelegt 🎯'); await loadCtl(true); } });
+A['m-rdel'] = async (b) => { if (!(await confirmDlg('Belohnung löschen?', 'Sie verschwindet sofort bei Twitch.'))) return; try { await api('/twitch/x/rewards/' + encodeURIComponent(b.dataset.id), { method: 'DELETE' }); await loadCtl(true); } catch (e) { fail(e); } };
+A['m-red'] = async (b) => { const body = { event_id: +b.dataset.id, status: b.dataset.s, twitch: b.dataset.s !== 'OPEN' };
+  try { await api('/twitch/x/redemption', { method: 'POST', body }); } catch (e) { try { await api('/twitch/x/redemption', { method: 'POST', body: { ...body, twitch: false } }); } catch (e2) { return fail(e2); } }
+  toast(b.dataset.s === 'FULFILLED' ? 'Erledigt ✓' : b.dataset.s === 'CANCELED' ? 'Abgelehnt' : 'Wieder offen'); await getMGR(); mgrUpdate(); if (V.mtab === 'pts') loadCtl(true); };
+A['m-adnow'] = async (b) => { b.disabled = true; try { await api('/twitch/ad', { method: 'POST', body: { length: b.dataset.v } }); toast(`${b.dataset.v} s Werbung läuft 📺`); setTimeout(() => loadCtl(), 1500); } catch (e) { fail(e); } b.disabled = false; };
+A['m-snooze'] = async (b) => { b.disabled = true; try { CTL.ads = (await api('/twitch/x/ads', { method: 'POST' })).ads; $('#ctl-live').innerHTML = adsLive(); toast('Nächste Werbung um 5 Min. verschoben ⏰'); } catch (e) { fail(e); } b.disabled = false; };
+A['m-modref'] = () => loadCtl(true);
+A['m-to'] = async (b) => { const d = +b.dataset.d, l = b.dataset.l; if (!d && !(await confirmDlg(`${l} bannen?`, 'Der Nutzer kann dann nicht mehr im Chat schreiben, bis der Bann aufgehoben wird.', 'Bannen'))) return;
+  try { await api('/twitch/x/ban', { method: 'POST', body: { user_id: b.dataset.id, login: l, duration: d, reason: 'Über das Team-Panel' } }); toast(d ? `${l}: ${d >= 600 ? '10 Min.' : '1 Min.'} Timeout` : `${l} gebannt`); } catch (e) { fail(e); } };
+A['m-tdel'] = async (b) => { try { await api('/twitch/x/terms', { method: 'DELETE', body: { id: b.dataset.id } }); await loadCtl(true); } catch (e) { fail(e); } };
+A['m-clipref'] = () => loadCtl(true);
+A['m-clipq'] = async (b) => { try { await api('/clips', { method: 'POST', body: { title: b.dataset.t, vod_url: b.dataset.url, game: mapG(TW?.game) || '', note: 'Clip von ' + b.dataset.by, stream_id: MGR?.session?.id || null } }); toast('In der Clip-Queue ✂️'); await load(true); await loadCtl(true); } catch (e) { fail(e); } };
+
 A['oa-mark'] = () => {
   const ts = uptime();
   modal({ title: 'Moment in die Clip-Queue', text: `Stelle im Stream: <b>${esc(ts)}</b>`, ok: 'In die Queue',
