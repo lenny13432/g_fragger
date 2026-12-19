@@ -267,10 +267,28 @@ async function appToken(i) {
   }
   return twTok.tok;
 }
+// Schnelle Live-Daten (Stream + Follower) – nur 8 s Cache, für den Stream-Manager
+let twLive = null, twUser = null;
+async function twitchLive(env, force = false) {
+  const base = await twitch(env);
+  if (!base || base.error) return base;
+  if (!force && twLive && Date.now() - twLive.t < 8000) return twLive.d;
+  try {
+    const i = await getInteg(env), h = { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + (await appToken(i)) };
+    const g = (u) => fetch('https://api.twitch.tv/helix/' + u, { headers: h }).then((r) => r.json());
+    const [st, fol] = await Promise.all([g('streams?user_id=' + base.user_id), g('channels/followers?broadcaster_id=' + base.user_id).catch(() => ({}))]);
+    const s = st.data?.[0];
+    const d = { ...base, live: !!s, stream_id: s?.id || null, title: s?.title || base.title, game: s?.game_name || '', game_id: s?.game_id || '', viewers: s?.viewer_count || 0, started_at: s?.started_at || null,
+      followers: typeof fol.total === 'number' ? fol.total : base.followers, fetched_at: new Date().toISOString() };
+    twLive = { t: Date.now(), d };
+    if (twCache && (twCache.d.live !== d.live)) twCache = null;
+    return d;
+  } catch { return base; }
+}
 async function twitch(env, force = false) {
   const i = await getInteg(env);
   if (!i.twitch_client_id || !i.twitch_client_secret) return null;
-  if (!force && twCache && Date.now() - twCache.t < 90000) return twCache.d;
+  if (!force && twCache && Date.now() - twCache.t < 60000) return twCache.d;
   try {
     const h = { 'Client-Id': i.twitch_client_id, Authorization: 'Bearer ' + (await appToken(i)) };
     const login = (i.twitch_login || 'g_fragger').toLowerCase();
@@ -641,7 +659,7 @@ async function route(req, env, url, ctx) {
     return Response.redirect('https://id.twitch.tv/oauth2/authorize?' + q, 302);
   }
   if (p === '/api/twitch/manager' && m === 'GET') {
-    const i = await getInteg(env), tw = await twitch(env, url.searchParams.has('fresh'));
+    const i = await getInteg(env), tw = await twitchLive(env, url.searchParams.has('fresh'));
     const out = { twitch: tw, connected: !!i.bc_refresh, bc_login: i.bc_login || '', channel: null, followers: [], events: [], session: null, auto_log: i.auto_log !== false };
     out.events = (await env.DB.prepare('SELECT * FROM twitch_events ORDER BY id DESC LIMIT 60').all()).results.map((e) => { try { e.data = JSON.parse(e.data); } catch { e.data = {}; } return e; });
     out.session = await env.DB.prepare('SELECT * FROM streams WHERE live=1 ORDER BY id DESC LIMIT 1').first();
@@ -670,7 +688,7 @@ async function route(req, env, url, ctx) {
     if (b.game_id) body.game_id = str(b.game_id, 20);
     if (Array.isArray(b.tags)) body.tags = b.tags.map((x) => str(x, 25).replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 10);
     await helixBC(env, 'channels?broadcaster_id=' + i.bc_id, { method: 'PATCH', body });
-    twCache = null;
+    twCache = null; twLive = null;
     await log(env, u.id, 'Stream-Info geändert', body.title || '');
     return json({ ok: true });
   }

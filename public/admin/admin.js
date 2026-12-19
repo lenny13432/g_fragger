@@ -713,6 +713,7 @@ async function getMGR(fresh = false) {
   try { MGR = await api('/twitch/manager' + (fresh ? '?fresh=1' : '')); mgrAt = Date.now(); if (MGR.twitch && !MGR.twitch.error) { TW = MGR.twitch; twAt = Date.now(); } } catch (e) { MGR = { error: e.message }; }
   return MGR;
 }
+const syncAgo = () => { const s = Math.round((Date.now() - (mgrAt || Date.now())) / 1000); return s < 3 ? 'gerade synchron' : `vor ${s} s`; };
 function uptime() { if (!TW?.live || !TW.started_at) return '0:00:00'; const s = Math.max(0, Math.floor((Date.now() - new Date(TW.started_at)) / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; }
 function liveBanner() {
   return `<div class="card bd row live-b" style="justify-content:space-between"><div class="row" style="gap:14px">${TW.avatar ? `<img src="${esc(TW.avatar)}" alt="" style="width:48px;height:48px;border-radius:50%;box-shadow:0 0 0 2px #ff3b5c">` : ''}<div><div class="row" style="gap:8px"><span class="pill onair"><i></i>LIVE</span><b>${esc(TW.login)} ist gerade live</b></div><div class="muted" style="font-size:13px">${esc(TW.game)} · ${fmtN(TW.viewers)} Zuschauer · „${esc(TW.title)}“</div></div></div><button class="btn p" data-nav="onair">${I.onair}Stream-Manager</button></div>`;
@@ -723,7 +724,7 @@ function mgrTop() {
   const box = (v, l, cls = '') => `<div class="mt ${cls}"><b>${v}</b><small>${l}</small></div>`;
   return `${box(`<span id="oaup">${uptime()}</span>`, 'Sitzung')}${box(live ? fmtN(t.viewers) : '0', 'Zuschauer', live ? 'red' : '')}${box(t?.followers != null ? fmtN(t.followers) : '–', sess?.new_followers ? `Follower <em>+${sess.new_followers}</em>` : 'Follower')}${box(sess?.peak != null ? fmtN(sess.peak) : '–', 'Peak')}${box(sess?.avg != null ? fmtN(sess.avg) : '–', 'Ø Zuschauer')}
     ${box(live ? fmtN(sm.subs || 0) : '–', 'Subs (Stream)')}${box(live ? fmtN(sm.bits || 0) : '–', 'Bits (Stream)')}${box(live ? fmtN(sm.raids || 0) : '–', 'Raids (Stream)')}
-    <div class="mt st ${live ? 'on' : ''}"><b>${live ? '● LIVE' : 'Offline'}</b><small>${live ? esc(mapG(t.game) || '') : 'Twitch'}</small></div>`;
+    <div class="mt st ${live ? 'on' : ''}"><b>${live ? '● LIVE' : 'Offline'}</b><small>${live ? esc(mapG(t.game) || '') : 'Twitch'} · <span id="mgr-sync">${syncAgo()}</span></small></div>`;
 }
 function mgrInfo() {
   const c = MGR?.channel, t = TW;
@@ -846,12 +847,16 @@ function hypeStart() {
   if (HY.ws && HY.ws.readyState <= 1) return;
   try {
     const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443'); HY.ws = ws; HY.status = 'verbinde …';
-    ws.onopen = () => { ws.send('PASS SCHMOOPIIE'); ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 80000)); ws.send('JOIN #' + chan()); HY.status = 'verbunden'; };
-    ws.onmessage = (ev) => { for (const line of String(ev.data).split('\r\n')) { if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue; } const m = line.match(/^:(\w+)!\S+ PRIVMSG #\w+ :(.*)$/); if (!m) continue; const t = Date.now(); HY.times.push(t); if (HYPE_RE.test(m[2])) HY.kw.push(t); HY.sample.push(`${m[1]}: ${m[2]}`.slice(0, 120)); if (HY.sample.length > 30) HY.sample.shift(); } };
+    ws.onopen = () => { ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands'); ws.send('PASS SCHMOOPIIE'); ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 80000)); ws.send('JOIN #' + chan()); HY.status = 'verbunden'; };
+    ws.onmessage = (ev) => { for (const line of String(ev.data).split('\r\n')) { if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue; } if (/ USERNOTICE #/.test(line) || /[@;]bits=\d/.test(line.slice(0, 600))) mgrSoon();
+          const m = line.match(/^(?:@\S+ )?:(\w+)!\S+ PRIVMSG #\w+ :(.*)$/); if (!m) continue; const t = Date.now(); HY.times.push(t); if (HYPE_RE.test(m[2])) HY.kw.push(t); HY.sample.push(`${m[1]}: ${m[2]}`.slice(0, 120)); if (HY.sample.length > 30) HY.sample.shift(); } };
     ws.onclose = () => { HY.status = 'getrennt'; HY.ws = null; };
     ws.onerror = () => { HY.status = 'Fehler'; };
   } catch { HY.status = 'nicht möglich'; }
 }
+// Sofort nachladen, wenn im Chat ein Sub/Raid/Bits passiert (EventSub braucht 1–3 s)
+let mgrSoonT = null;
+function mgrSoon() { clearTimeout(mgrSoonT); mgrSoonT = setTimeout(async () => { await getMGR(true); mgrUpdate(); }, 2500); }
 function hypeStop() { try { HY.ws?.close(); } catch {} HY.ws = null; HY.status = 'aus'; }
 function hypeTick() {
   const now = Date.now(); HY.times = HY.times.filter((t) => now - t < 10000); HY.kw = HY.kw.filter((t) => now - t < 10000);
@@ -914,16 +919,16 @@ function mgrUpdate() {
   renderNav();
 }
 function wireHype() { const c = $('#hyon'); if (c) c.onchange = () => { HY.on = c.checked; try { localStorage.setItem('gf-hype', HY.on ? '1' : '0'); } catch {} toast(HY.on ? 'Auto-Marker an' : 'Auto-Marker aus'); }; }
-let oaTimer = null;
+let oaTimer = null, mgrBusy = false;
 after.onair = () => {
   clearInterval(oaTimer); hypeStart(); wireHype(); wireCtl(); loadCtl();
   let n = 0;
   const tick = async () => {
     if (view !== 'onair' || !$('#oaplayer')) { clearInterval(oaTimer); hypeStop(); return; }
     hypeTick();
-    if (n % 15 === 0) { await getMGR(); mgrUpdate(); }
+    if (n % 5 === 0 && !mgrBusy) { mgrBusy = true; try { await getMGR(); mgrUpdate(); } finally { mgrBusy = false; } }
     if (n % 5 === 0 && ['poll', 'pred', 'ads'].includes(V.mtab)) loadCtl();
-    if ($('#oaup')) $('#oaup').textContent = uptime();
+    if ($('#oaup')) $('#oaup').textContent = uptime(); if ($('#mgr-sync')) $('#mgr-sync').textContent = syncAgo();
     $$('[data-end]').forEach((x) => x.textContent = left(x.dataset.end));
     n++;
   };
