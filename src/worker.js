@@ -724,6 +724,22 @@ async function route(req, env, url, ctx) {
 
   // ---- ab hier eingeloggt
   const u = await requireUser(req, env);
+  // ---- OBS-Fernsteuerung (WebSocket über Durable Object)
+  if (p === '/api/obs/ws' && m === 'GET') {
+    if (req.headers.get('Upgrade') !== 'websocket') throw new HttpError('Nur per WebSocket.', 426);
+    const origin = req.headers.get('Origin');
+    if (origin && origin !== url.origin) throw new HttpError('Ungültige Herkunft.', 403);
+    if (!env.OBS) throw new HttpError('OBS-Relay fehlt in wrangler.toml (durable_objects).', 500);
+    const role = url.searchParams.get('role') === 'bridge' ? 'bridge' : 'ctl';
+    if (!['owner', 'admin'].includes(u.role)) throw new HttpError('OBS steuern dürfen nur Owner und Admins.', 403);
+    const h = new Headers(req.headers); h.set('X-Role', role); h.set('X-User', (u.display || u.name).slice(0, 40)); h.set('X-Uid', String(u.id));
+    return env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/relay', { headers: h });
+  }
+  if (p === '/api/obs/status' && m === 'GET') {
+    if (!env.OBS) return json({ online: false, missing: true });
+    const r = await env.OBS.get(env.OBS.idFromName('main')).fetch(url.origin + '/status');
+    return json(await r.json());
+  }
   if (p === '/api/me' && m === 'GET') return json({ me: publicUser(u) });
   if (p === '/api/me' && m === 'PUT') {
     const b = await readBody(req);
@@ -1170,6 +1186,48 @@ async function route(req, env, url, ctx) {
     if (m === 'DELETE' && id) return json({ ok: true, item: await deleteEnt(env, u, ent, id) });
   }
   throw new HttpError('Nicht gefunden.', 404);
+}
+
+// ---------------------------------------------------------------- OBS-Relay: verbindet das OBS-Dock (bridge) mit dem Panel (ctl)
+export class ObsRelay {
+  constructor(state) { this.state = state; }
+  socks(tag, except) { return this.state.getWebSockets(tag).filter((w) => w !== except && w.readyState === 1); }
+  send(w, o) { try { w.send(JSON.stringify(o)); } catch {} }
+  att(w) { try { return w.deserializeAttachment() || {}; } catch { return {}; } }
+  bridgeInfo(except) { const b = this.socks('bridge', except)[0]; if (!b) return { online: false }; const a = this.att(b); return { online: true, by: a.name, since: a.since, state: a.state || null }; }
+  ctlList(except) { return this.socks('ctl', except).map((w) => { const a = this.att(w); return { cid: a.cid, name: a.name, since: a.since }; }); }
+  tellBridge(except) { for (const b of this.socks('bridge', except)) this.send(b, { t: 'ctls', list: this.ctlList(except) }); }
+  tellCtls(except) { const info = this.bridgeInfo(except); for (const c of this.socks('ctl', except)) this.send(c, { t: 'bridge', ...info }); }
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === '/status') return new Response(JSON.stringify({ ...this.bridgeInfo(), ctls: this.ctlList().length }), { headers: { 'Content-Type': 'application/json' } });
+    const role = req.headers.get('X-Role') === 'bridge' ? 'bridge' : 'ctl', name = req.headers.get('X-User') || '?';
+    const [client, server] = Object.values(new WebSocketPair());
+    if (role === 'bridge') for (const old of this.socks('bridge')) { this.send(old, { t: 'replaced' }); try { old.close(4000, 'replaced'); } catch {} }
+    this.state.acceptWebSocket(server, [role]);
+    server.serializeAttachment({ role, name, uid: req.headers.get('X-Uid'), cid: crypto.randomUUID().slice(0, 8), since: new Date().toISOString() });
+    if (role === 'ctl') { this.send(server, { t: 'bridge', ...this.bridgeInfo() }); this.tellBridge(); }
+    else { this.send(server, { t: 'ctls', list: this.ctlList() }); this.tellCtls(); }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  webSocketMessage(ws, raw) {
+    if (typeof raw !== 'string' || raw.length > 2e6) return;
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    const a = this.att(ws);
+    if (m.t === 'ping') return this.send(ws, { t: 'pong' });
+    if (a.role === 'ctl') {
+      if (m.t !== 'req' || typeof m.type !== 'string') return;
+      const b = this.socks('bridge')[0];
+      if (!b) return this.send(ws, { t: 'res', id: m.id, ok: false, error: 'Das OBS-Dock bei G_Fragger ist offline.' });
+      return this.send(b, { t: 'req', id: m.id, cid: a.cid, by: a.name, type: m.type.slice(0, 60), data: m.data || {} });
+    }
+    // vom OBS-Dock
+    if (m.t === 'res') { const c = this.socks('ctl').find((w) => this.att(w).cid === m.cid); if (c) this.send(c, m); return; }
+    if (m.t === 'state') { ws.serializeAttachment({ ...a, state: m }); for (const c of this.socks('ctl')) this.send(c, { t: 'bridge', ...this.bridgeInfo() }); return; }
+    if (m.t === 'ev' || m.t === 'meters') { const s = raw; for (const c of this.socks('ctl')) { try { c.send(s); } catch {} } }
+  }
+  webSocketClose(ws) { const a = this.att(ws); if (a.role === 'bridge') this.tellCtls(ws); else this.tellBridge(ws); try { ws.close(1000); } catch {} }
+  webSocketError(ws) { this.webSocketClose(ws); }
 }
 
 export default {

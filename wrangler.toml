@@ -20,3 +20,12 @@ crons = ["0 7 * * 1", "*/5 * * * *"]
 
 [observability]
 enabled = true
+
+# OBS-Fernsteuerung: verbindet das OBS-Dock bei G_Fragger mit dem Team-Panel
+[[durable_objects.bindings]]
+name = "OBS"
+class_name = "ObsRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ObsRelay"]

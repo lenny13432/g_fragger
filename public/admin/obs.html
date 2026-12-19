@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G_Fragger · OBS-Dock</title>
+<link rel="icon" href="/img/favicon.png">
+<style>
+:root{--bg:#0b0716;--card:#150d29;--line:#2b1b4f;--fg:#f3eeff;--mu:#9d8fc2;--v:#8b3dff;--gr:#3be8a0;--rd:#ff4d6a;--or:#ffb020;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px}
+h1{font-size:15px;margin:0;display:flex;align-items:center;gap:8px}
+h1 img{width:26px;height:26px;border-radius:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;display:grid;gap:10px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sp{justify-content:space-between}
+label{display:grid;gap:4px;font-size:12px;color:var(--mu);font-weight:600}
+input[type=text],input[type=password],input[type=number]{width:100%;height:36px;border-radius:9px;border:1px solid var(--line);background:#07040e;color:#fff;padding:0 10px;font:inherit}
+input:focus{outline:2px solid #8b3dff88;border-color:var(--v)}
+button{height:36px;border-radius:9px;border:1px solid var(--line);background:#ffffff0d;color:#fff;font:600 13px inherit;padding:0 12px;cursor:pointer}
+button.p{background:linear-gradient(135deg,#6a1fff,#a855f7);border:0}
+button.d{color:var(--rd)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.st{display:flex;align-items:center;gap:8px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+.dot.ok{background:var(--gr);box-shadow:0 0 10px var(--gr)}.dot.wait{background:var(--or)}.dot.bad{background:var(--rd)}
+small,.mu{color:var(--mu);font-size:12px}
+.err{color:var(--rd);font-size:13px}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;border-radius:99px;background:#3a2c5e;transition:.2s;cursor:pointer}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+span{background:var(--gr)}
+.sw input:checked+span::after{transform:translateX(18px)}
+.log{max-height:180px;overflow:auto;display:grid;gap:4px;font-size:12px}
+.log div{padding:4px 8px;border-radius:6px;background:#ffffff08}
+.log b{color:#d6c5ff}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:7px;background:#ffffff10;font-size:12px;font-weight:600}
+</style>
+</head>
+<body>
+<h1><img src="/img/logo.png" alt="">OBS-Dock · Fernsteuerung</h1>
+
+<div id="login" class="card" hidden>
+  <b>Mit dem Team-Panel anmelden</b>
+  <form id="lf" style="display:grid;gap:8px">
+    <label>Name<input type="text" id="lu" autocomplete="username" required></label>
+    <label>Passwort<input type="password" id="lp" autocomplete="current-password" required></label>
+    <label id="lcw" hidden>2FA-Code<input type="text" id="lc" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+    <button class="p">Anmelden</button><span class="err" id="lerr"></span>
+  </form>
+</div>
+
+<div id="main" hidden>
+  <div class="card">
+    <div class="row sp"><span class="st"><i class="dot" id="d-obs"></i>OBS</span><small id="t-obs">nicht verbunden</small></div>
+    <div class="row sp"><span class="st"><i class="dot" id="d-rel"></i>Team-Panel</span><small id="t-rel">nicht verbunden</small></div>
+    <div class="row sp"><span class="st">Fernsteuerung erlauben</span><label class="sw"><input type="checkbox" id="allow" checked><span></span></label></div>
+    <small id="t-allow">Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.</small>
+  </div>
+
+  <div class="card">
+    <b>Wer ist verbunden?</b>
+    <div class="row" id="ctls"><small>Niemand</small></div>
+  </div>
+
+  <details class="card" id="cfgbox">
+    <summary style="cursor:pointer;font-weight:600">OBS-Verbindung</summary>
+    <form id="of" style="display:grid;gap:8px">
+      <div class="row" style="flex-wrap:nowrap"><label style="flex:1">Port<input type="number" id="oport" value="4455" min="1" max="65535"></label></div>
+      <label>WebSocket-Passwort<input type="password" id="opw" autocomplete="off" placeholder="aus Werkzeuge → WebSocket-Servereinstellungen"></label>
+      <label class="row" style="color:var(--fg)"><input type="checkbox" id="oremember" checked style="width:auto">Auf diesem PC merken</label>
+      <button class="p">Verbinden</button>
+      <small>Das Passwort bleibt nur auf diesem PC und wird nie an den Server geschickt.</small>
+    </form>
+  </details>
+
+  <div class="card">
+    <div class="row sp"><b>Letzte Aktionen</b><button id="logout" style="height:28px;font-size:12px">Abmelden</button></div>
+    <div class="log" id="log"><small>Noch nichts passiert.</small></div>
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+
+// Nur diese OBS-Befehle darf das Team ausführen (kein Zugriff auf Stream-Key, Profile oder Einstellungen)
+const ALLOW = new Set(['GetVersion', 'GetStats', 'GetSceneList', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetCurrentPreviewScene', 'SetCurrentPreviewScene',
+  'GetStudioModeEnabled', 'SetStudioModeEnabled', 'TriggerStudioModeTransition', 'GetSceneTransitionList', 'GetCurrentSceneTransition', 'SetCurrentSceneTransition', 'SetCurrentSceneTransitionDuration',
+  'GetSceneItemList', 'GetGroupSceneItemList', 'SetSceneItemEnabled', 'GetInputList', 'GetInputMute', 'SetInputMute', 'ToggleInputMute', 'GetInputVolume', 'SetInputVolume', 'GetSpecialInputs',
+  'GetStreamStatus', 'StartStream', 'StopStream', 'GetRecordStatus', 'StartRecord', 'StopRecord', 'PauseRecord', 'ResumeRecord',
+  'GetReplayBufferStatus', 'StartReplayBuffer', 'StopReplayBuffer', 'SaveReplayBuffer', 'GetSourceScreenshot', 'GetVirtualCamStatus', 'StartVirtualCam', 'StopVirtualCam',
+  'GetSourceFilterList', 'SetSourceFilterEnabled', 'GetMediaInputStatus', 'TriggerMediaInputAction']);
+const QUIET = new Set(['GetStats', 'GetStreamStatus', 'GetRecordStatus', 'GetSourceScreenshot', 'GetReplayBufferStatus', 'GetCurrentProgramScene', 'GetSceneList', 'GetSceneItemList', 'GetInputList', 'GetInputMute', 'GetInputVolume', 'GetStudioModeEnabled', 'GetCurrentPreviewScene', 'GetSceneTransitionList', 'GetCurrentSceneTransition', 'GetVersion', 'GetSpecialInputs', 'GetVirtualCamStatus', 'GetGroupSceneItemList', 'GetSourceFilterList', 'GetMediaInputStatus']);
+const NICE = { SetCurrentProgramScene: (d) => `Szene → ${d.sceneName}`, SetCurrentPreviewScene: (d) => `Vorschau → ${d.sceneName}`, SetSceneItemEnabled: (d) => `Quelle ${d.sceneItemEnabled ? 'an' : 'aus'} (${d.sceneName})`,
+  SetInputMute: (d) => `${d.inputName} ${d.inputMuted ? 'stumm' : 'an'}`, ToggleInputMute: (d) => `${d.inputName} stumm an/aus`, SetInputVolume: (d) => `${d.inputName} Lautstärke`, StartStream: () => '🔴 Stream gestartet', StopStream: () => '⏹ Stream beendet',
+  StartRecord: () => '⏺ Aufnahme gestartet', StopRecord: () => '⏹ Aufnahme gestoppt', PauseRecord: () => '⏸ Aufnahme pausiert', ResumeRecord: () => '▶ Aufnahme fortgesetzt', SaveReplayBuffer: () => '💾 Replay gespeichert',
+  StartReplayBuffer: () => 'Replay-Buffer an', StopReplayBuffer: () => 'Replay-Buffer aus', SetStudioModeEnabled: (d) => `Studio-Modus ${d.studioModeEnabled ? 'an' : 'aus'}`, TriggerStudioModeTransition: () => 'Übergang', SetCurrentSceneTransition: (d) => `Übergang: ${d.transitionName}` };
+
+let obs = null, obsOk = false, obsVer = '', rel = null, relOk = false, ctls = [], obsTry = 0, relTry = 0, pend = new Map(), rid = 0, wantObs = false, meterBuf = null, meterT = 0;
+const allowEl = $('allow');
+allowEl.checked = LS.get('gf-obs-allow') !== '0';
+
+function dot(id, s) { $(id).className = 'dot ' + s; }
+function log(by, text) { const L = $('log'); if (L.firstElementChild?.tagName === 'SMALL') L.innerHTML = ''; L.insertAdjacentHTML('afterbegin', `<div><small>${new Date().toLocaleTimeString('de-DE')}</small> <b>${esc(by)}</b> · ${esc(text)}</div>`); while (L.children.length > 40) L.lastChild.remove(); }
+function sendState() { if (relOk) rel.send(JSON.stringify({ t: 'state', obs: obsOk, allow: allowEl.checked, version: obsVer })); }
+function ui() {
+  dot('d-obs', obsOk ? 'ok' : wantObs ? 'wait' : 'bad'); $('t-obs').textContent = obsOk ? `verbunden${obsVer ? ' · OBS ' + obsVer : ''}` : wantObs ? 'verbinde …' : 'nicht verbunden';
+  dot('d-rel', relOk ? 'ok' : 'wait'); $('t-rel').textContent = relOk ? 'verbunden' : 'verbinde …';
+  $('t-allow').textContent = allowEl.checked ? 'Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.' : 'Fernsteuerung ist aus – niemand kann OBS steuern.';
+  $('ctls').innerHTML = ctls.length ? ctls.map((c) => `<span class="pill">🟢 ${esc(c.name)}</span>`).join('') : '<small>Niemand</small>';
+}
+allowEl.onchange = () => { LS.set('gf-obs-allow', allowEl.checked ? '1' : '0'); log('Du', allowEl.checked ? 'Fernsteuerung erlaubt' : 'Fernsteuerung ausgeschaltet'); ui(); sendState(); };
+
+// ---- Login
+async function api(path, opt = {}) {
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-GF': '1' }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error || 'Fehler ' + r.status); e.status = r.status; throw e; } return d;
+}
+$('lf').onsubmit = async (e) => {
+  e.preventDefault(); $('lerr').textContent = '';
+  try { const d = await api('/login', { method: 'POST', body: { name: $('lu').value, password: $('lp').value, code: $('lc').value || undefined } });
+    if (d.need2fa) { $('lcw').hidden = false; $('lc').focus(); $('lerr').textContent = 'Bitte 2FA-Code eingeben.'; return; }
+    $('lp').value = ''; start();
+  } catch (er) { $('lerr').textContent = er.message; }
+};
+$('logout').onclick = async () => { try { await api('/logout', { method: 'POST' }); } catch {} location.reload(); };
+
+// ---- Verbindung zum Team-Panel (Relay)
+function connectRelay() {
+  try { rel?.close(); } catch {}
+  rel = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=bridge`);
+  rel.onopen = () => { relOk = true; relTry = 0; ui(); sendState(); };
+  rel.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.t === 'ctls') { const before = new Set(ctls.map((c) => c.cid)); ctls = m.list || []; ctls.filter((c) => !before.has(c.cid)).forEach((c) => log(c.name, 'hat sich verbunden')); ui(); }
+    else if (m.t === 'replaced') { log('System', 'Ein anderes OBS-Dock hat übernommen.'); }
+    else if (m.t === 'req') handleReq(m);
+  };
+  rel.onclose = (ev) => { relOk = false; ctls = []; ui(); if (ev.code === 4000) return; setTimeout(connectRelay, Math.min(15000, 1000 * 2 ** relTry++)); };
+}
+setInterval(() => { if (relOk) rel.send('{"t":"ping"}'); }, 25000);
+function reply(m, ok, data, error) { if (relOk) rel.send(JSON.stringify({ t: 'res', id: m.id, cid: m.cid, ok, data, error })); }
+async function handleReq(m) {
+  if (!allowEl.checked) return reply(m, false, null, 'G_Fragger hat die Fernsteuerung gerade ausgeschaltet.');
+  if (!ALLOW.has(m.type)) return reply(m, false, null, 'Dieser OBS-Befehl ist nicht freigegeben.');
+  if (!obsOk) return reply(m, false, null, 'OBS ist bei G_Fragger nicht verbunden.');
+  try { const d = await obsReq(m.type, m.data || {}); if (!QUIET.has(m.type)) log(m.by, (NICE[m.type] || (() => m.type))(m.data || {})); reply(m, true, d); }
+  catch (er) { reply(m, false, null, er.message); }
+}
+
+// ---- Verbindung zu OBS (obs-websocket 5)
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const sha = async (s) => b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+function obsReq(type, data) {
+  return new Promise((res, rej) => { const id = 'r' + (++rid); const t = setTimeout(() => { pend.delete(id); rej(new Error('OBS antwortet nicht.')); }, 10000);
+    pend.set(id, { res, rej, t }); obs.send(JSON.stringify({ op: 6, d: { requestType: type, requestId: id, requestData: data } })); });
+}
+function connectObs() {
+  const port = +LS.get('gf-obs-port') || 4455, pw = sessionStorage.getItem('gf-obs-pw') || LS.get('gf-obs-pw') || '';
+  wantObs = true; ui();
+  try { obs?.close(); } catch {}
+  try { obs = new WebSocket(`ws://127.0.0.1:${port}`); } catch (e) { log('System', 'OBS-Verbindung nicht möglich: ' + e.message); return; }
+  obs.onmessage = async (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.op === 0) { const d = { rpcVersion: 1, eventSubscriptions: 2047 | 65536 };
+      if (m.d.authentication) { if (!pw) { log('System', 'OBS verlangt ein Passwort – bitte unter „OBS-Verbindung“ eintragen.'); $('cfgbox').open = true; obs.close(); wantObs = false; ui(); return; }
+        d.authentication = await sha((await sha(pw + m.d.authentication.salt)) + m.d.authentication.challenge); }
+      obsVer = m.d.obsWebSocketVersion || ''; obs.send(JSON.stringify({ op: 1, d })); }
+    else if (m.op === 2) { obsOk = true; obsTry = 0; try { obsVer = (await obsReq('GetVersion', {})).obsVersion || obsVer; } catch {} log('System', 'Mit OBS verbunden'); ui(); sendState(); }
+    else if (m.op === 7) { const p = pend.get(m.d.requestId); if (!p) return; clearTimeout(p.t); pend.delete(m.d.requestId); m.d.requestStatus.result ? p.res(m.d.responseData || {}) : p.rej(new Error(m.d.requestStatus.comment || 'OBS-Fehler ' + m.d.requestStatus.code)); }
+    else if (m.op === 5) {
+      if (!relOk || !ctls.length) return;
+      if (m.d.eventType === 'InputVolumeMeters') { // auf 4x pro Sekunde drosseln
+        const l = {}; for (const i of m.d.eventData.inputs || []) { const pk = Math.max(0, ...(i.inputLevelsMul || []).map((c) => c[1] || 0)); l[i.inputName] = pk > 0 ? Math.max(-60, Math.round(20 * Math.log10(pk))) : -60; }
+        meterBuf = l; const n = Date.now(); if (n - meterT > 250) { meterT = n; rel.send(JSON.stringify({ t: 'meters', l: meterBuf })); } return; }
+      rel.send(JSON.stringify({ t: 'ev', type: m.d.eventType, data: m.d.eventData || {} }));
+    }
+  };
+  obs.onclose = (ev) => { const was = obsOk; obsOk = false; for (const p of pend.values()) { clearTimeout(p.t); p.rej(new Error('OBS getrennt')); } pend.clear(); ui(); sendState();
+    if (ev.code === 4009) { log('System', 'Falsches OBS-Passwort.'); $('cfgbox').open = true; wantObs = false; ui(); return; }
+    if (was) log('System', 'OBS getrennt – versuche neu …');
+    if (wantObs) setTimeout(connectObs, Math.min(10000, 1000 * 2 ** obsTry++)); };
+}
+$('of').onsubmit = (e) => { e.preventDefault(); const port = +$('oport').value || 4455, pw = $('opw').value;
+  LS.set('gf-obs-port', String(port));
+  if (pw) { sessionStorage.setItem('gf-obs-pw', pw); LS.set('gf-obs-pw', $('oremember').checked ? pw : null); }
+  if (!$('oremember').checked) LS.set('gf-obs-pw', null);
+  $('opw').value = ''; obsTry = 0; connectObs(); };
+
+async function start() {
+  try { const d = await api('/me'); if (!['owner', 'admin'].includes(d.me.role)) { $('login').hidden = false; $('lerr').textContent = 'Nur Owner und Admins können das OBS-Dock nutzen.'; return; } }
+  catch (e) { $('login').hidden = false; $('main').hidden = true; return; }
+  $('login').hidden = true; $('main').hidden = false;
+  $('oport').value = LS.get('gf-obs-port') || 4455;
+  if (!LS.get('gf-obs-pw') && !sessionStorage.getItem('gf-obs-pw')) $('cfgbox').open = true;
+  ui(); connectRelay(); connectObs();
+}
+start();
+})();
+</script>
+</body>
+</html>

@@ -196,7 +196,7 @@ function showSetup(keySet) {
 const NAV = [
   ['Übersicht', [['dash', 'Dashboard'], ['report', 'Wochenbericht']]],
   ['Content', [['board', 'Redaktionsplan'], ['cal', 'Content-Kalender'], ['clips', 'Clip-Queue'], ['gallery', 'Clip-Galerie'], ['camps', 'Kampagnen'], ['ideas', 'Ideen-Pool']]],
-  ['Stream', [['onair', 'Stream-Manager'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
+  ['Stream', [['onair', 'Stream-Manager'], ['obs', 'OBS-Steuerung', 'admin'], ['streams', 'Stream-Log & Twitch'], ['ranks', 'Ranked-Tracker']]],
   ['Community', [['news', 'News'], ['gw', 'Giveaways'], ['req', 'Anfragen'], ['viewers', 'Zuschauer & Coins']]],
   ['Business & Tools', [['deals', 'Sponsoren & Deals'], ['kpi', 'Kennzahlen'], ['files', 'Dateien'], ['tpl', 'Hashtags & Vorlagen']]],
   ['Verwaltung', [['web', 'Website', 'admin'], ['integ', 'Integrationen', 'admin'], ['team', 'Team & Rechte'], ['act', 'Aktivität']]]
@@ -233,15 +233,16 @@ function renderNav() {
   $('#mebtn').innerHTML = `${ava(u.id, 'lg')}<div style="min-width:0"><b>${esc(u.display)}</b><small>${esc(u.title || u.roleLabel)}</small></div>${I.dots}`;
   $('#crumb').textContent = TITLES[view];
 }
-function go(v) { if (['web', 'integ'].includes(v) && !isAdmin()) v = 'dash'; view = v; history.replaceState(null, '', '#' + v); $('#app')?.classList.remove('nav-open'); $('.scrim')?.remove(); render(); scrollTo(0, 0); }
+function go(v) { if (['web', 'integ', 'obs'].includes(v) && !isAdmin()) v = 'dash'; view = v; history.replaceState(null, '', '#' + v); $('#app')?.classList.remove('nav-open'); $('.scrim')?.remove(); render(); scrollTo(0, 0); }
 async function logout() { try { await api('/logout', { method: 'POST' }); } catch {} S = null; lastJSON = ''; showAuth(); }
 
 // ------------------------------------------------------------------ Render
 function render() {
   if (!S || !$('#content')) return;
   if (view === 'onair' && $('#oaplayer')) { mgrUpdate(); return; }
+  if (view === 'obs' && $('#obsbody')) { renderNav(); return; }
   renderNav();
-  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg, viewers: vViewers, gallery: vGallery }[view] || vDash;
+  const fn = { dash: vDash, board: vBoard, cal: vCal, camps: vCamps, ideas: vIdeas, kpi: vKpi, tpl: vTpl, web: vWeb, team: vTeam, act: vAct, clips: vClips, onair: vOnair, streams: vStreams, ranks: vRanks, news: vNews, gw: vGw, req: vReq, files: vFiles, deals: vDeals, report: vReport, integ: vInteg, viewers: vViewers, gallery: vGallery, obs: vObs }[view] || vDash;
   const keepFocus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   $('#content').innerHTML = fn();
@@ -670,6 +671,7 @@ const gameOpts = (sel) => `<option value="">– Spiel –</option>${S.meta.GAMES
 const tile = (label, val, sub, c, ic = '') => `<div class="kpi" style="--c:${c}"><small>${ic}${label}</small><b>${val}</b><span>${sub}</span></div>`;
 Object.assign(I, {
   report: P('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>'),
+  obs: P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M4.2 16.5l5.2-3M19.8 16.5l-5.2-3"/>'),
   gallery: P('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/>'),
   viewers: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><circle cx="18" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 016 4.5"/>'),
   clips: P('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 7.9L20 20M8.1 16.1L20 4M14 12h0"/>'),
@@ -1348,6 +1350,161 @@ A['gl-ref'] = () => { GL = null; $('#content').innerHTML = vGallery(); loadGL('f
 A['gl-f'] = (b) => { GLF = b.dataset.v; $('#content').innerHTML = vGallery(); wireGL(); };
 A['gl-hide'] = async (b) => { try { await api('/gallery', { method: 'PUT', body: { id: b.dataset.id, hide: b.dataset.v === '1' } }); const c = GL.clips.find((x) => x.id === b.dataset.id); if (c) c.hidden = b.dataset.v === '1'; $('#content').innerHTML = vGallery(); wireGL(); toast(b.dataset.v === '1' ? 'Clip ausgeblendet' : 'Clip wieder sichtbar'); } catch (e) { fail(e); } };
 
+
+// ---- OBS-Steuerung (über das OBS-Dock bei G_Fragger)
+const OB = { ws: null, ok: false, bridge: { online: false }, pend: new Map(), id: 0, try: 0, scenes: [], program: '', preview: '', studio: false, items: [], inputs: [], stream: {}, rec: {}, replay: null, stats: {}, trs: [], tr: '', trDur: 300, shot: '', shotBusy: false, shotOn: true, drag: null, meters: {}, loaded: false };
+const obsUrl = () => `${location.origin}/admin/obs`;
+function obsConnect() {
+  if (OB.ws && OB.ws.readyState <= 1) return;
+  OB.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=ctl`);
+  OB.ws.onopen = () => { OB.ok = true; OB.try = 0; obsPaint(); };
+  OB.ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.t === 'bridge') { const was = OB.bridge.online && OB.bridge.state?.obs; OB.bridge = m; const now2 = m.online && m.state?.obs; if (now2 && !was) obsLoad(); if (!now2) OB.loaded = false; obsPaint(); }
+    else if (m.t === 'res') { const p = OB.pend.get(m.id); if (!p) return; clearTimeout(p.t); OB.pend.delete(m.id); m.ok ? p.res(m.data || {}) : p.rej(new Error(m.error || 'Fehler')); }
+    else if (m.t === 'ev') obsEvent(m.type, m.data);
+    else if (m.t === 'meters') { OB.meters = m.l || {}; for (const [n, db] of Object.entries(OB.meters)) { const el = document.querySelector(`[data-meter="${CSS.escape(n)}"]`); if (el) el.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; } }
+  };
+  OB.ws.onclose = () => { OB.ok = false; OB.loaded = false; for (const p of OB.pend.values()) { clearTimeout(p.t); p.rej(new Error('Verbindung getrennt')); } OB.pend.clear(); if (view === 'obs') { obsPaint(); setTimeout(obsConnect, Math.min(15000, 1000 * 2 ** OB.try++)); } };
+}
+function obsClose() { try { OB.ws?.close(); } catch {} OB.ws = null; OB.ok = false; }
+function oreq(type, data = {}) {
+  return new Promise((res, rej) => { if (!OB.ok) return rej(new Error('Nicht verbunden.')); const id = ++OB.id; const t = setTimeout(() => { OB.pend.delete(id); rej(new Error('Keine Antwort von OBS.')); }, 12000);
+    OB.pend.set(id, { res, rej, t }); OB.ws.send(JSON.stringify({ t: 'req', id, type, data })); });
+}
+const obsLive = () => OB.ok && OB.bridge.online && OB.bridge.state?.obs && OB.bridge.state?.allow !== false;
+async function obsLoad() {
+  if (!obsLive()) return;
+  try {
+    const [sl, st, tl] = await Promise.all([oreq('GetSceneList'), oreq('GetStudioModeEnabled'), oreq('GetSceneTransitionList').catch(() => null)]);
+    OB.scenes = (sl.scenes || []).map((s) => s.sceneName).reverse(); OB.program = sl.currentProgramSceneName; OB.preview = sl.currentPreviewSceneName || ''; OB.studio = !!st.studioModeEnabled;
+    if (tl) { OB.trs = (tl.transitions || []).map((t) => t.transitionName); OB.tr = tl.currentSceneTransitionName || ''; }
+    await Promise.all([obsItems(), obsInputs(), obsStatus()]);
+    OB.loaded = true; obsPaint();
+  } catch (e) { toast('OBS: ' + e.message, { err: true }); }
+}
+async function obsItems() { const sc = OB.studio && OB.preview ? OB.preview : OB.program; if (!sc) return; try { OB.itemsScene = sc; OB.items = ((await oreq('GetSceneItemList', { sceneName: sc })).sceneItems || []).slice().reverse(); } catch { OB.items = []; } }
+async function obsInputs() {
+  const L = (await oreq('GetInputList')).inputs || [], out = [];
+  await Promise.all(L.map(async (i) => { try { const [mu, vo] = await Promise.all([oreq('GetInputMute', { inputName: i.inputName }), oreq('GetInputVolume', { inputName: i.inputName })]); out.push({ name: i.inputName, kind: i.inputKind, muted: mu.inputMuted, db: vo.inputVolumeDb }); } catch {} }));
+  const order = L.map((i) => i.inputName); OB.inputs = out.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+}
+async function obsStatus() {
+  const [s, r, st, rb] = await Promise.all([oreq('GetStreamStatus').catch(() => ({})), oreq('GetRecordStatus').catch(() => ({})), oreq('GetStats').catch(() => ({})), oreq('GetReplayBufferStatus').catch(() => null)]);
+  OB.stream = s; OB.rec = r; OB.stats = st; OB.replay = rb ? !!rb.outputActive : null;
+}
+async function obsShot() {
+  if (!OB.shotOn || OB.shotBusy || !obsLive() || !OB.program || document.visibilityState !== 'visible') return;
+  OB.shotBusy = true;
+  try { const d = await oreq('GetSourceScreenshot', { sourceName: OB.program, imageFormat: 'jpg', imageWidth: 640, imageCompressionQuality: 55 }); OB.shot = d.imageData; const im = $('#obshot'); if (im) im.src = OB.shot; } catch {}
+  OB.shotBusy = false;
+}
+function obsEvent(t, d) {
+  if (t === 'CurrentProgramSceneChanged') { OB.program = d.sceneName; obsItems().then(obsPaint); }
+  else if (t === 'CurrentPreviewSceneChanged') { OB.preview = d.sceneName; obsItems().then(obsPaint); }
+  else if (t === 'StudioModeStateChanged') { OB.studio = d.studioModeEnabled; obsItems().then(obsPaint); }
+  else if (t === 'SceneItemEnableStateChanged') { const it = OB.items.find((x) => x.sceneItemId === d.sceneItemId && d.sceneName === OB.itemsScene); if (it) { it.sceneItemEnabled = d.sceneItemEnabled; obsPaint('items'); } }
+  else if (t === 'InputMuteStateChanged') { const i = OB.inputs.find((x) => x.name === d.inputName); if (i) { i.muted = d.inputMuted; obsPaint('audio'); } }
+  else if (t === 'InputVolumeChanged') { const i = OB.inputs.find((x) => x.name === d.inputName); if (i && OB.drag !== i.name) { i.db = d.inputVolumeDb; obsPaint('audio'); } }
+  else if (t === 'StreamStateChanged') { OB.stream.outputActive = d.outputActive; obsPaint('top'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTED') toast('🔴 OBS streamt jetzt'); if (d.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') toast('Stream in OBS beendet'); }
+  else if (t === 'RecordStateChanged') { OB.rec.outputActive = d.outputActive; OB.rec.outputPaused = d.outputState === 'OBS_WEBSOCKET_OUTPUT_PAUSED'; obsPaint('top'); }
+  else if (t === 'ReplayBufferStateChanged') { OB.replay = d.outputActive; obsPaint('top'); }
+  else if (t === 'ReplayBufferSaved') toast('💾 Replay gespeichert');
+  else if (t === 'CurrentSceneTransitionChanged') { OB.tr = d.transitionName; obsPaint('scenes'); }
+  else if (/^(Scene(Created|Removed|NameChanged|ListChanged)|SceneItem(Created|Removed|ListReindexed)|Input(Created|Removed|NameChanged))$/.test(t)) { clearTimeout(OB.reT); OB.reT = setTimeout(obsLoad, 400); }
+}
+const tc = (ms) => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 3600)}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; };
+function obsSetup(msg) {
+  return `<div class="card"><div class="hd"><h3>${msg}</h3></div><div class="bd" style="display:grid;gap:14px">
+    <p class="muted" style="margin:0">So richtet G_Fragger die Fernsteuerung einmal ein (ca. 2 Minuten):</p>
+    <ol class="obsteps"><li><b>OBS-WebSocket einschalten:</b> In OBS oben auf <b>Werkzeuge → WebSocket-Servereinstellungen</b>. Haken bei „WebSocket-Server aktivieren“, Port 4455 lassen, „Authentifizierung aktivieren“ an und ein Passwort setzen. Übernehmen.</li>
+    <li><b>Dock hinzufügen:</b> In OBS oben auf <b>Docks → Benutzerdefinierte Browser-Docks</b>. Name: <code>G_Fragger Panel</code>, URL: <span class="row" style="gap:6px;display:inline-flex"><code>${esc(obsUrl())}</code><button class="btn sm" data-act="obs-copy">${I.copy || '📋'}Kopieren</button></span> → Anwenden.</li>
+    <li><b>Im Dock anmelden:</b> Mit seinem Panel-Login anmelden, dann unter „OBS-Verbindung“ das WebSocket-Passwort aus Schritt 1 eintragen und „Verbinden“.</li>
+    <li>Fertig. Solange OBS offen ist, kannst du hier alles steuern. Im Dock sieht er, wer verbunden ist, und kann die Fernsteuerung jederzeit ausschalten.</li></ol></div></div>`;
+}
+function obsTopHtml() {
+  const s = OB.stream, r = OB.rec, st = OB.stats, drop = st.outputTotalFrames ? (st.outputSkippedFrames / st.outputTotalFrames * 100) : 0;
+  const box = (v, l, cls = '') => `<div class="mt ${cls}"><b>${v}</b><small>${l}</small></div>`;
+  return `${box(s.outputActive ? tc(s.outputDuration) : 'Offline', s.outputActive ? '● Stream läuft' : 'Stream', s.outputActive ? 'red' : '')}${box(r.outputActive ? (r.outputPaused ? '⏸ ' : '') + tc(r.outputDuration) : 'Aus', 'Aufnahme', r.outputActive ? 'red' : '')}
+    ${box(st.activeFps ? Math.round(st.activeFps) : '–', 'FPS')}${box(st.cpuUsage != null ? Math.round(st.cpuUsage) + '%' : '–', 'CPU (OBS)', st.cpuUsage > 80 ? 'red' : '')}${box(s.outputActive ? drop.toFixed(1) + '%' : '–', 'Verlorene Frames', drop > 2 ? 'red' : '')}${box(st.renderSkippedFrames != null ? fmtN(st.renderSkippedFrames) : '–', 'Render-Lags')}
+    ${box(OB.bridge.by ? esc(OB.bridge.by) : '–', 'Dock von')}`;
+}
+function obsActsHtml() {
+  const s = OB.stream, r = OB.rec;
+  return `<button class="ob big ${s.outputActive ? 'on' : ''}" data-act="obs-stream">${s.outputActive ? '⏹ Stream beenden' : '🔴 Stream starten'}</button>
+    <button class="ob ${r.outputActive ? 'on' : ''}" data-act="obs-rec">${r.outputActive ? '⏹ Aufnahme stoppen' : '⏺ Aufnahme starten'}</button>
+    ${r.outputActive ? `<button class="ob" data-act="obs-pause">${r.outputPaused ? '▶ Fortsetzen' : '⏸ Pausieren'}</button>` : ''}
+    ${OB.replay == null ? '' : OB.replay ? `<button class="ob hot" data-act="obs-save">💾 Replay speichern</button><button class="ob sm" data-act="obs-rb" data-v="0">Replay-Buffer aus</button>` : `<button class="ob" data-act="obs-rb" data-v="1">Replay-Buffer starten</button>`}
+    <button class="ob ${OB.studio ? 'on2' : ''}" data-act="obs-studio">🎬 Studio-Modus ${OB.studio ? 'an' : 'aus'}</button>`;
+}
+function obsScenesHtml() {
+  return `<div class="osc">${OB.scenes.map((n) => `<button class="${n === OB.program ? 'pgm' : ''}${OB.studio && n === OB.preview ? ' pvw' : ''}" data-act="obs-scene" data-n="${esc(n)}">${n === OB.program ? '<i>LIVE</i>' : OB.studio && n === OB.preview ? '<i class="g">VORSCHAU</i>' : ''}${esc(n)}</button>`).join('') || '<span class="muted">Keine Szenen.</span>'}</div>
+    <div class="row" style="margin-top:12px">${OB.studio ? `<button class="btn p" data-act="obs-trans">⚡ Übergang zu „${esc(OB.preview)}“</button>` : ''}${OB.trs.length ? `<select id="obtr" style="width:auto">${OB.trs.map((t) => `<option${t === OB.tr ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}<small class="muted">${OB.studio ? 'Klick wählt die Vorschau, der Übergang schickt sie live.' : 'Klick schaltet die Szene sofort live.'}</small></div>`;
+}
+function obsItemsHtml() {
+  return `<div class="oit">${OB.items.map((it) => `<label class="row oi${it.sceneItemEnabled ? '' : ' off'}"><span class="switch"><input type="checkbox" data-oitem="${it.sceneItemId}" ${it.sceneItemEnabled ? 'checked' : ''}><span></span></span><span class="nm">${it.isGroup ? '📁 ' : ''}${esc(it.sourceName)}</span><small class="muted">${esc((it.inputKind || (it.isGroup ? 'Gruppe' : 'Szene')).replace(/_/g, ' ').replace(/ v\d$/, ''))}</small></label>`).join('') || '<span class="muted">Diese Szene hat keine Quellen.</span>'}</div>`;
+}
+function obsAudioHtml() {
+  return `<div class="omixer">${OB.inputs.map((i) => `<div class="omx${i.muted ? ' mu' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b class="nm">${esc(i.name)}</b><span class="row" style="gap:6px;flex-wrap:nowrap"><small class="muted" style="font-family:var(--mono)">${i.db <= -99 ? '-∞' : i.db.toFixed(1)} dB</small><button class="btn sm ${i.muted ? 'danger' : 'ghost'}" data-act="obs-mute" data-n="${esc(i.name)}">${i.muted ? '🔇 Stumm' : '🔊'}</button></span></div>
+    <div class="omtr"><i data-meter="${esc(i.name)}" style="width:${Math.max(0, ((OB.meters[i.name] ?? -60) + 60) / 60 * 100)}%"></i></div>
+    <input type="range" min="-60" max="0" step="0.5" value="${Math.max(-60, i.db)}" data-ovol="${esc(i.name)}" aria-label="Lautstärke ${esc(i.name)}"></div>`).join('') || '<span class="muted">Keine Audioquellen gefunden.</span>'}</div>`;
+}
+function vObs() {
+  const head = ph('OBS-Steuerung', 'G_Fraggers OBS fernsteuern – Szenen, Quellen, Audio, Stream und Aufnahme.', `<span class="pill" id="obstat"></span>`);
+  return head + `<div id="obsbody"></div>`;
+}
+function obsPaint(part) {
+  if (view !== 'obs' || !$('#obsbody')) return;
+  const st = $('#obstat'); if (st) { const on = obsLive(); st.innerHTML = !OB.ok ? '⚪ Verbinde …' : !OB.bridge.online ? '🔴 Dock offline' : !OB.bridge.state?.obs ? '🟠 OBS nicht verbunden' : OB.bridge.state?.allow === false ? '⏸ Fernsteuerung aus' : '🟢 Verbunden'; st.style.color = on ? 'var(--gr)' : ''; }
+  const body = $('#obsbody');
+  if (!OB.ok) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Verbinde mit dem Server …</div>'; return; }
+  if (!OB.bridge.online) { body.innerHTML = obsSetup('Das OBS-Dock bei G_Fragger ist gerade offline'); return; }
+  if (!OB.bridge.state?.obs) { body.innerHTML = `<div class="cta-bc" style="margin-bottom:16px">${I.shield}<div><b>Dock ist da, aber OBS ist nicht verbunden</b><span>Im Dock bei G_Fragger muss unter „OBS-Verbindung“ das WebSocket-Passwort stimmen und der WebSocket-Server in OBS an sein.</span></div></div>` + obsSetup('Einrichtung'); return; }
+  if (OB.bridge.state?.allow === false) { body.innerHTML = `<div class="card bd" style="text-align:center;padding:40px"><div style="font-size:40px">⏸</div><b>G_Fragger hat die Fernsteuerung im Dock ausgeschaltet.</b><p class="muted">Sobald er sie wieder einschaltet, geht es hier sofort weiter.</p></div>`; return; }
+  if (!OB.loaded) { body.innerHTML = '<div class="card bd"><span class="spin"></span> Lade Szenen und Quellen aus OBS …</div>'; return; }
+  if (!$('#ob-top') || !part) {
+    body.innerHTML = `<div class="mtop" id="ob-top">${obsTopHtml()}</div>
+      <div class="obg"><div class="mcol"><div class="card"><div class="hd"><h3>Programm</h3><label class="row" style="gap:8px;font-size:13px;font-weight:600;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="obshoton" ${OB.shotOn ? 'checked' : ''}><span></span></span>Live-Vorschau</label></div><div class="obshot">${OB.shot ? `<img id="obshot" src="${OB.shot}" alt="Vorschau der aktuellen Szene">` : '<img id="obshot" alt="Vorschau der aktuellen Szene">'}<span class="pill onair"><i></i>${esc(OB.program)}</span></div></div>
+        <div class="card"><div class="hd"><h3>Szenen</h3><small>${OB.scenes.length}</small></div><div class="bd" id="ob-scenes">${obsScenesHtml()}</div></div></div>
+      <div class="mcol"><div class="card"><div class="hd"><h3>Steuerung</h3></div><div class="bd oacts" id="ob-acts">${obsActsHtml()}</div></div>
+        <div class="card"><div class="hd"><h3>Quellen</h3><small id="ob-isc">${esc(OB.itemsScene || '')}</small></div><div class="bd" id="ob-items">${obsItemsHtml()}</div></div>
+        <div class="card"><div class="hd"><h3>Audio-Mixer</h3></div><div class="bd" id="ob-audio">${obsAudioHtml()}</div></div></div></div>`;
+    obsWire(); return;
+  }
+  if (part === 'top') { $('#ob-top').innerHTML = obsTopHtml(); $('#ob-acts').innerHTML = obsActsHtml(); }
+  if (part === 'items') $('#ob-items').innerHTML = obsItemsHtml();
+  if (part === 'audio' && !OB.drag) { $('#ob-audio').innerHTML = obsAudioHtml(); }
+  if (part === 'scenes') $('#ob-scenes').innerHTML = obsScenesHtml();
+  obsWire();
+}
+function obsWire() {
+  const so = $('#obshoton'); if (so) so.onchange = () => { OB.shotOn = so.checked; };
+  const tr = $('#obtr'); if (tr) tr.onchange = async () => { try { await oreq('SetCurrentSceneTransition', { transitionName: tr.value }); OB.tr = tr.value; } catch (e) { fail(e); } };
+  $$('[data-oitem]').forEach((c) => c.onchange = async () => { try { await oreq('SetSceneItemEnabled', { sceneName: OB.itemsScene, sceneItemId: +c.dataset.oitem, sceneItemEnabled: c.checked }); const it = OB.items.find((x) => x.sceneItemId === +c.dataset.oitem); if (it) it.sceneItemEnabled = c.checked; c.closest('.oi').classList.toggle('off', !c.checked); } catch (e) { c.checked = !c.checked; fail(e); } });
+  $$('[data-ovol]').forEach((r) => { const n = r.dataset.ovol; let t;
+    r.oninput = () => { OB.drag = n; const lab = r.closest('.omx').querySelector('small'); if (lab) lab.textContent = (+r.value <= -60 ? '-∞' : (+r.value).toFixed(1)) + ' dB'; clearTimeout(t); t = setTimeout(() => oreq('SetInputVolume', { inputName: n, inputVolumeDb: +r.value <= -60 ? -100 : +r.value }).catch(fail), 80); };
+    r.onchange = () => { const i = OB.inputs.find((x) => x.name === n); if (i) i.db = +r.value <= -60 ? -100 : +r.value; setTimeout(() => { OB.drag = null; }, 300); }; });
+}
+after.obs = () => {
+  obsConnect(); obsPaint();
+  clearInterval(OB.timer); let n = 0;
+  OB.timer = setInterval(async () => {
+    if (view !== 'obs') { clearInterval(OB.timer); obsClose(); return; }
+    n++;
+    if (obsLive() && OB.loaded) { if (n % 2 === 0) { try { await obsStatus(); obsPaint('top'); } catch {} } obsShot(); }
+  }, 1000);
+};
+A['obs-copy'] = async () => { try { await navigator.clipboard.writeText(obsUrl()); toast('Link kopiert'); } catch { prompt('Link kopieren:', obsUrl()); } };
+A['obs-scene'] = async (b) => { const n = b.dataset.n; try { await oreq(OB.studio ? 'SetCurrentPreviewScene' : 'SetCurrentProgramScene', { sceneName: n }); if (OB.studio) OB.preview = n; else OB.program = n; await obsItems(); obsPaint(); obsShot(); } catch (e) { fail(e); } };
+A['obs-trans'] = async () => { try { await oreq('TriggerStudioModeTransition'); } catch (e) { fail(e); } };
+A['obs-studio'] = async () => { try { await oreq('SetStudioModeEnabled', { studioModeEnabled: !OB.studio }); } catch (e) { fail(e); } };
+A['obs-stream'] = async () => { const on = OB.stream.outputActive;
+  if (!(await confirmDlg(on ? 'Stream wirklich beenden?' : 'Stream in OBS starten?', on ? 'Der Stream bei G_Fragger wird sofort beendet – für alle Zuschauer.' : 'OBS geht sofort live auf Twitch.', on ? 'Beenden' : 'Live gehen'))) return;
+  try { await oreq(on ? 'StopStream' : 'StartStream'); toast(on ? 'Stream wird beendet …' : 'Stream startet …'); } catch (e) { fail(e); } };
+A['obs-rec'] = async () => { const on = OB.rec.outputActive; if (on && !(await confirmDlg('Aufnahme stoppen?', 'Die Aufnahme wird bei G_Fragger gespeichert und beendet.', 'Stoppen'))) return; try { await oreq(on ? 'StopRecord' : 'StartRecord'); } catch (e) { fail(e); } };
+A['obs-pause'] = async () => { try { await oreq(OB.rec.outputPaused ? 'ResumeRecord' : 'PauseRecord'); } catch (e) { fail(e); } };
+A['obs-save'] = async (b) => { b.disabled = true; try { await oreq('SaveReplayBuffer'); } catch (e) { fail(e); } setTimeout(() => { b.disabled = false; }, 1500); };
+A['obs-rb'] = async (b) => { try { await oreq(b.dataset.v === '1' ? 'StartReplayBuffer' : 'StopReplayBuffer'); } catch (e) { fail(e); } };
+A['obs-mute'] = async (b) => { try { await oreq('ToggleInputMute', { inputName: b.dataset.n }); } catch (e) { fail(e); } };
 
 boot();
 
