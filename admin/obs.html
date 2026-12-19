@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G_Fragger · OBS-Dock</title>
+<link rel="icon" href="/img/favicon.png">
+<style>
+:root{--bg:#0b0716;--card:#150d29;--line:#2b1b4f;--fg:#f3eeff;--mu:#9d8fc2;--v:#8b3dff;--gr:#3be8a0;--rd:#ff4d6a;--or:#ffb020;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px}
+h1{font-size:15px;margin:0;display:flex;align-items:center;gap:8px}
+h1 img{width:26px;height:26px;border-radius:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;display:grid;gap:10px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sp{justify-content:space-between}
+label{display:grid;gap:4px;font-size:12px;color:var(--mu);font-weight:600}
+input[type=text],input[type=password],input[type=number]{width:100%;height:36px;border-radius:9px;border:1px solid var(--line);background:#07040e;color:#fff;padding:0 10px;font:inherit}
+input:focus{outline:2px solid #8b3dff88;border-color:var(--v)}
+button{height:36px;border-radius:9px;border:1px solid var(--line);background:#ffffff0d;color:#fff;font:600 13px inherit;padding:0 12px;cursor:pointer}
+button.p{background:linear-gradient(135deg,#6a1fff,#a855f7);border:0}
+button.d{color:var(--rd)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.st{display:flex;align-items:center;gap:8px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+.dot.ok{background:var(--gr);box-shadow:0 0 10px var(--gr)}.dot.wait{background:var(--or)}.dot.bad{background:var(--rd)}
+small,.mu{color:var(--mu);font-size:12px}
+.err{color:var(--rd);font-size:13px}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;border-radius:99px;background:#3a2c5e;transition:.2s;cursor:pointer}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+span{background:var(--gr)}
+.sw input:checked+span::after{transform:translateX(18px)}
+.log{max-height:180px;overflow:auto;display:grid;gap:4px;font-size:12px}
+.log div{padding:4px 8px;border-radius:6px;background:#ffffff08}
+.log b{color:#d6c5ff}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:7px;background:#ffffff10;font-size:12px;font-weight:600}
+</style>
+</head>
+<body>
+<h1><img src="/img/logo.png" alt="">OBS-Dock · Fernsteuerung</h1>
+
+<div id="login" class="card" hidden>
+  <b>Mit dem Team-Panel anmelden</b>
+  <form id="lf" style="display:grid;gap:8px">
+    <label>Name<input type="text" id="lu" autocomplete="username" required></label>
+    <label>Passwort<input type="password" id="lp" autocomplete="current-password" required></label>
+    <label id="lcw" hidden>2FA-Code<input type="text" id="lc" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+    <button class="p">Anmelden</button><span class="err" id="lerr"></span>
+  </form>
+</div>
+
+<div id="main" hidden>
+  <div class="card">
+    <div class="row sp"><span class="st"><i class="dot" id="d-obs"></i>OBS</span><small id="t-obs">nicht verbunden</small></div>
+    <div class="row sp"><span class="st"><i class="dot" id="d-rel"></i>Team-Panel</span><small id="t-rel">nicht verbunden</small></div>
+    <div class="row sp"><span class="st">Fernsteuerung erlauben</span><label class="sw"><input type="checkbox" id="allow" checked><span></span></label></div>
+    <small id="t-allow">Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.</small>
+    <div class="row sp" id="caprow"><span class="st" style="font-weight:500;font-size:13px">Aufnahme-Quellen erlauben<br><small>Bildschirm, Fenster, Spiel, Kamera anlegen/ändern</small></span><label class="sw"><input type="checkbox" id="capok"><span></span></label></div>
+  </div>
+
+  <div class="card">
+    <b>Wer ist verbunden?</b>
+    <div class="row" id="ctls"><small>Niemand</small></div>
+  </div>
+
+  <details class="card" id="cfgbox">
+    <summary style="cursor:pointer;font-weight:600">OBS-Verbindung</summary>
+    <form id="of" style="display:grid;gap:8px">
+      <div class="row" style="flex-wrap:nowrap"><label style="flex:1">Port<input type="number" id="oport" value="4455" min="1" max="65535"></label></div>
+      <label>WebSocket-Passwort<input type="password" id="opw" autocomplete="off" placeholder="aus Werkzeuge → WebSocket-Servereinstellungen"></label>
+      <label class="row" style="color:var(--fg)"><input type="checkbox" id="oremember" checked style="width:auto">Auf diesem PC merken</label>
+      <button class="p">Verbinden</button>
+      <small>Das Passwort bleibt nur auf diesem PC und wird nie an den Server geschickt.</small>
+    </form>
+  </details>
+
+  <div class="card">
+    <div class="row sp"><b>Letzte Aktionen</b><button id="logout" style="height:28px;font-size:12px">Abmelden</button></div>
+    <div class="log" id="log"><small>Noch nichts passiert.</small></div>
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+
+// Nur diese OBS-Befehle darf das Team ausführen (kein Zugriff auf Stream-Key, Profile oder Einstellungen)
+const ALLOW = new Set(['GetVersion', 'GetStats', 'GetSceneList', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetCurrentPreviewScene', 'SetCurrentPreviewScene',
+  'GetStudioModeEnabled', 'SetStudioModeEnabled', 'TriggerStudioModeTransition', 'GetSceneTransitionList', 'GetCurrentSceneTransition', 'SetCurrentSceneTransition', 'SetCurrentSceneTransitionDuration',
+  'GetSceneItemList', 'GetGroupSceneItemList', 'SetSceneItemEnabled', 'GetInputList', 'GetInputMute', 'SetInputMute', 'ToggleInputMute', 'GetInputVolume', 'SetInputVolume', 'GetSpecialInputs',
+  'GetStreamStatus', 'StartStream', 'StopStream', 'GetRecordStatus', 'StartRecord', 'StopRecord', 'PauseRecord', 'ResumeRecord',
+  'GetReplayBufferStatus', 'StartReplayBuffer', 'StopReplayBuffer', 'SaveReplayBuffer', 'GetSourceScreenshot', 'GetVirtualCamStatus', 'StartVirtualCam', 'StopVirtualCam',
+  'GetSourceFilterList', 'SetSourceFilterEnabled', 'GetMediaInputStatus', 'TriggerMediaInputAction',
+  'GetHotkeyList', 'TriggerHotkeyByName', 'GetInputAudioMonitorType', 'SetInputAudioMonitorType', 'SetSceneItemIndex', 'SetSceneItemLocked', 'GetSceneItemLocked',
+  'GetInputSettings', 'SetInputSettings', 'PressInputPropertiesButton', 'CreateRecordChapter', 'SplitRecordFile', 'ToggleRecordPause', 'GetCurrentSceneTransitionCursor',
+  'CreateScene', 'RemoveScene', 'SetSceneName', 'CreateInput', 'RemoveInput', 'SetInputName', 'GetInputKindList', 'GetInputDefaultSettings', 'GetInputPropertiesListPropertyItems',
+  'CreateSceneItem', 'RemoveSceneItem', 'DuplicateSceneItem', 'GetSceneItemTransform', 'SetSceneItemTransform', 'GetVideoSettings',
+  'CreateSourceFilter', 'RemoveSourceFilter', 'GetSourceFilter', 'SetSourceFilterSettings', 'SetSourceFilterName', 'GetSourceFilterKindList', 'GetSourceFilterDefaultSettings',
+  'GetInputAudioBalance', 'SetInputAudioBalance', 'GetInputAudioSyncOffset', 'SetInputAudioSyncOffset', 'GetInputAudioTracks', 'SetInputAudioTracks',
+  '_snapshot', '_items', '_preview', '_media', '_layout']);
+const QUIET = new Set(['_layout', 'GetInputKindList', 'GetInputDefaultSettings', 'GetInputPropertiesListPropertyItems', 'GetSceneItemTransform', 'GetVideoSettings', 'GetSourceFilter', 'GetSourceFilterKindList', 'GetSourceFilterDefaultSettings', 'GetInputAudioBalance', 'GetInputAudioSyncOffset', 'GetInputAudioTracks', '_snapshot', '_items', '_preview', '_media', 'GetHotkeyList', 'GetInputAudioMonitorType', 'GetInputSettings', 'GetSceneItemLocked', 'GetStats', 'GetStreamStatus', 'GetRecordStatus', 'GetSourceScreenshot', 'GetReplayBufferStatus', 'GetCurrentProgramScene', 'GetSceneList', 'GetSceneItemList', 'GetInputList', 'GetInputMute', 'GetInputVolume', 'GetStudioModeEnabled', 'GetCurrentPreviewScene', 'GetSceneTransitionList', 'GetCurrentSceneTransition', 'GetVersion', 'GetSpecialInputs', 'GetVirtualCamStatus', 'GetGroupSceneItemList', 'GetSourceFilterList', 'GetMediaInputStatus']);
+const NICE = { SetCurrentProgramScene: (d) => `Szene → ${d.sceneName}`, SetCurrentPreviewScene: (d) => `Vorschau → ${d.sceneName}`, SetSceneItemEnabled: (d) => `Quelle ${d.sceneItemEnabled ? 'an' : 'aus'} (${d.sceneName})`,
+  SetInputMute: (d) => `${d.inputName} ${d.inputMuted ? 'stumm' : 'an'}`, ToggleInputMute: (d) => `${d.inputName} stumm an/aus`, SetInputVolume: (d) => `${d.inputName} Lautstärke`, StartStream: () => '🔴 Stream gestartet', StopStream: () => '⏹ Stream beendet',
+  StartRecord: () => '⏺ Aufnahme gestartet', StopRecord: () => '⏹ Aufnahme gestoppt', PauseRecord: () => '⏸ Aufnahme pausiert', ResumeRecord: () => '▶ Aufnahme fortgesetzt', SaveReplayBuffer: () => '💾 Replay gespeichert',
+  StartReplayBuffer: () => 'Replay-Buffer an', StopReplayBuffer: () => 'Replay-Buffer aus', SetStudioModeEnabled: (d) => `Studio-Modus ${d.studioModeEnabled ? 'an' : 'aus'}`, TriggerStudioModeTransition: () => 'Übergang', SetCurrentSceneTransition: (d) => `Übergang: ${d.transitionName}`,
+  SetSourceFilterEnabled: (d) => `Filter „${d.filterName}“ ${d.filterEnabled ? 'an' : 'aus'} (${d.sourceName})`, TriggerMediaInputAction: (d) => `Medien: ${d.inputName}`, TriggerHotkeyByName: (d) => `Hotkey ${d.hotkeyName}`,
+  SetInputAudioMonitorType: (d) => `Monitoring ${d.inputName}`, SetSceneItemIndex: () => 'Reihenfolge geändert', SetSceneItemLocked: (d) => `Quelle ${d.sceneItemLocked ? 'gesperrt' : 'entsperrt'}`,
+  SetInputSettings: (d) => `Text geändert: ${d.inputName}`, PressInputPropertiesButton: (d) => `Browser neu geladen: ${d.inputName}`, CreateRecordChapter: () => '🔖 Kapitelmarke', SplitRecordFile: () => 'Aufnahme geteilt',
+  CreateScene: (d) => `Szene angelegt: ${d.sceneName}`, RemoveScene: (d) => `🗑 Szene gelöscht: ${d.sceneName}`, SetSceneName: (d) => `Szene umbenannt: ${d.newSceneName}`, CreateInput: (d) => `➕ Quelle angelegt: ${d.inputName}`,
+  RemoveInput: (d) => `🗑 Quelle gelöscht: ${d.inputName}`, SetInputName: (d) => `Quelle umbenannt: ${d.newInputName}`, CreateSceneItem: (d) => `Quelle in Szene eingefügt: ${d.sourceName}`, RemoveSceneItem: () => 'Quelle aus Szene entfernt',
+  DuplicateSceneItem: () => 'Quelle dupliziert', SetSceneItemTransform: () => 'Position/Größe geändert', CreateSourceFilter: (d) => `Filter hinzugefügt: ${d.filterName}`, RemoveSourceFilter: (d) => `Filter entfernt: ${d.filterName}`,
+  SetSourceFilterSettings: (d) => `Filter eingestellt: ${d.filterName}`, SetInputAudioSyncOffset: (d) => `Audio-Versatz ${d.inputName}`, SetInputAudioBalance: (d) => `Balance ${d.inputName}`, SetInputAudioTracks: (d) => `Audiospuren ${d.inputName}`,
+  StartVirtualCam: () => 'Virtuelle Kamera an', StopVirtualCam: () => 'Virtuelle Kamera aus', ToggleRecordPause: () => 'Aufnahme Pause an/aus' };
+const isText = (k) => /^text_/.test(k || ''), isMedia = (k) => /^(ffmpeg_source|vlc_source)$/.test(k || ''), isBrowser = (k) => k === 'browser_source';
+let kinds = {}, prog = '', pvw = '', studio = false, prevAt = 0, prevBusy = false, prevW = 640, statT = null;
+
+const BRIDGE_VER = '4';
+const HP = new URLSearchParams(location.hash.slice(1));
+const KEY = HP.get('key') || '', HIDDEN = HP.get('hidden') === '1';
+const CAPK = /^(monitor_capture|window_capture|game_capture|dshow_input|av_capture_input.*|screen_capture|display_capture|xshm_input.*|xcomposite_input|pipewire.*|v4l2_input|macos-avcapture.*)$/;
+if (KEY) { if (HP.get('pw')) sessionStorage.setItem('gf-obs-pw', HP.get('pw')); if (HP.get('port')) LS.set('gf-obs-port', HP.get('port')); }
+if (HIDDEN) { document.documentElement.style.background = 'transparent'; document.body.style.cssText = 'background:transparent;margin:0;padding:0'; document.querySelector('h1').hidden = true; }
+let obs = null, obsOk = false, obsVer = '', rel = null, relOk = false, ctls = [], obsTry = 0, relTry = 0, pend = new Map(), rid = 0, wantObs = false, meterBuf = null, meterT = 0;
+const allowEl = $('allow');
+allowEl.checked = KEY ? true : LS.get('gf-obs-allow') !== '0';
+
+function dot(id, s) { $(id).className = 'dot ' + s; }
+function log(by, text) { const L = $('log'); if (L.firstElementChild?.tagName === 'SMALL') L.innerHTML = ''; L.insertAdjacentHTML('afterbegin', `<div><small>${new Date().toLocaleTimeString('de-DE')}</small> <b>${esc(by)}</b> · ${esc(text)}</div>`); while (L.children.length > 40) L.lastChild.remove(); }
+const capOn = () => KEY ? HP.get('cap') === '1' : LS.get('gf-obs-cap') === '1';
+function sendState() { if (relOk) rel.send(JSON.stringify({ t: 'state', obs: obsOk, allow: allowEl.checked, version: obsVer, cap: capOn(), ver: BRIDGE_VER })); }
+function ui() {
+  dot('d-obs', obsOk ? 'ok' : wantObs ? 'wait' : 'bad'); $('t-obs').textContent = obsOk ? `verbunden${obsVer ? ' · OBS ' + obsVer : ''}` : wantObs ? 'verbinde …' : 'nicht verbunden';
+  dot('d-rel', relOk ? 'ok' : 'wait'); $('t-rel').textContent = relOk ? 'verbunden' : 'verbinde …';
+  if (!KEY) $('t-allow').textContent = allowEl.checked ? 'Das Team (Owner/Admins) kann OBS steuern, solange dieses Fenster offen ist.' : 'Fernsteuerung ist aus – niemand kann OBS steuern.';
+  $('ctls').innerHTML = ctls.length ? ctls.map((c) => `<span class="pill">🟢 ${esc(c.name)}</span>`).join('') : '<small>Niemand</small>';
+}
+const capEl = $('capok'); capEl.checked = LS.get('gf-obs-cap') === '1';
+capEl.onchange = () => { LS.set('gf-obs-cap', capEl.checked ? '1' : '0'); log('Du', capEl.checked ? 'Aufnahme-Quellen erlaubt' : 'Aufnahme-Quellen gesperrt'); sendState(); };
+allowEl.onchange = () => { LS.set('gf-obs-allow', allowEl.checked ? '1' : '0'); log('Du', allowEl.checked ? 'Fernsteuerung erlaubt' : 'Fernsteuerung ausgeschaltet'); ui(); sendState(); };
+
+// ---- Login
+async function api(path, opt = {}) {
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-GF': '1' }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error || 'Fehler ' + r.status); e.status = r.status; throw e; } return d;
+}
+$('lf').onsubmit = async (e) => {
+  e.preventDefault(); $('lerr').textContent = '';
+  try { const d = await api('/login', { method: 'POST', body: { name: $('lu').value, password: $('lp').value, code: $('lc').value || undefined } });
+    if (d.need2fa) { $('lcw').hidden = false; $('lc').focus(); $('lerr').textContent = 'Bitte 2FA-Code eingeben.'; return; }
+    $('lp').value = ''; start();
+  } catch (er) { $('lerr').textContent = er.message; }
+};
+$('logout').onclick = async () => { try { await api('/logout', { method: 'POST' }); } catch {} location.reload(); };
+
+// ---- Verbindung zum Team-Panel (Relay)
+function connectRelay() {
+  try { rel?.close(); } catch {}
+  rel = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/obs/ws?role=bridge${KEY ? '&key=' + encodeURIComponent(KEY) : ''}`);
+  rel.onopen = () => { relOk = true; relTry = 0; ui(); sendState(); };
+  rel.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.t === 'ctls') { const before = new Set(ctls.map((c) => c.cid)); ctls = m.list || []; ctls.filter((c) => !before.has(c.cid)).forEach((c) => log(c.name, 'hat sich verbunden')); ui(); }
+    else if (m.t === 'replaced') { log('System', 'Eine andere OBS-Verbindung hat übernommen.'); }
+    else if (m.t === 'kicked') { log('System', 'Der Link wurde im Panel gesperrt oder erneuert.'); }
+    else if (m.t === 'req') handleReq(m);
+  };
+  rel.onclose = (ev) => { relOk = false; ctls = []; ui(); if (ev.code === 4000) { if (KEY) setTimeout(connectRelay, 60000); return; } setTimeout(connectRelay, Math.min(KEY ? 60000 : 15000, 1000 * 2 ** relTry++)); };
+}
+setInterval(() => { if (relOk) rel.send('{"t":"ping"}'); }, 25000);
+function reply(m, ok, data, error) { if (relOk) rel.send(JSON.stringify({ t: 'res', id: m.id, cid: m.cid, ok, data, error })); }
+async function handleReq(m) {
+  if (!allowEl.checked) return reply(m, false, null, 'G_Fragger hat die Fernsteuerung gerade ausgeschaltet.');
+  if (!ALLOW.has(m.type)) return reply(m, false, null, 'Dieser OBS-Befehl ist nicht freigegeben.');
+  if (!obsOk) return reply(m, false, null, 'OBS ist bei G_Fragger nicht verbunden.');
+  try { const chk = await guard(m); if (chk) return reply(m, false, null, chk); } catch (er) { return reply(m, false, null, er.message); }
+  if (m.type[0] === '_') { try { reply(m, true, await special(m.type, m.data || {})); } catch (er) { reply(m, false, null, er.message); } return; }
+  try { let d = await obsReq(m.type, m.data || {}); if (m.type === 'GetInputSettings') d = { ...d, inputSettings: redact(d.inputKind || await kindOf(m.data.inputName), d.inputSettings) }; if (!QUIET.has(m.type)) log(m.by, (NICE[m.type] || (() => m.type))(m.data || {})); reply(m, true, d); }
+  catch (er) { reply(m, false, null, er.message); }
+}
+
+
+// Zusätzliche Sicherheitsprüfung für heikle Befehle
+async function kindOf(name) { if (!(name in kinds)) await refreshKinds(); return kinds[name]; }
+async function refreshKinds() { const l = (await obsReq('GetInputList', {})).inputs || []; kinds = {}; for (const i of l) kinds[i.inputName] = i.inputKind; return l; }
+async function guard(m) {
+  const d = m.data || {};
+  if (m.type === 'SetInputSettings') { const k = await kindOf(d.inputName); if (CAPK.test(k || '') && !capOn()) return 'Aufnahme-Quellen (Bildschirm, Fenster, Kamera) darf das Team nur ändern, wenn G_Fragger das erlaubt hat.';
+    const st = { ...(d.inputSettings || {}) }; for (const [x, v] of Object.entries(st)) if (v === HIDDEN_VAL) delete st[x]; m.data = { inputName: d.inputName, inputSettings: st, overlay: d.overlay !== false }; }
+  if (m.type === 'CreateInput' && CAPK.test(d.inputKind || '') && !capOn()) return 'Aufnahme-Quellen (Bildschirm, Fenster, Kamera) darf das Team nur anlegen, wenn G_Fragger das erlaubt hat.';
+  if (m.type === 'GetInputPropertiesListPropertyItems') { const k = await kindOf(d.inputName); if (CAPK.test(k || '') && !capOn()) return 'Nicht erlaubt.'; }
+  if (m.type === 'CreateSceneItem') { const k = await kindOf(d.sourceName); if (CAPK.test(k || '') && !capOn()) return 'Nicht erlaubt.'; }
+  if (m.type === 'PressInputPropertiesButton') { if (d.propertyName !== 'refreshnocache' || !isBrowser(await kindOf(d.inputName))) return 'Nur „Browser neu laden“ ist erlaubt.'; }
+  if (m.type === 'GetSourceScreenshot') { // nur das, was ohnehin in OBS als Programm/Vorschau zu sehen ist
+    if (d.sourceName !== prog && !(studio && d.sourceName === pvw)) return 'Screenshots gibt es nur von der Live-Szene oder der Vorschau.';
+    m.data = { ...d, imageWidth: Math.min(1920, +d.imageWidth || 640) }; }
+  return '';
+}
+const HIDDEN_VAL = '••• verborgen •••';
+// Geheimes aus Einstellungen entfernen (z. B. Alert-Links mit Token)
+function redact(kind, st) { const o = { ...(st || {}) }; if (isBrowser(kind) && o.url) o.url = HIDDEN_VAL; for (const k of Object.keys(o)) if (/token|secret|password|api_?key|stream_?key/i.test(k)) o[k] = HIDDEN_VAL; return o; }
+const settled = (p) => p.then((v) => v, () => null);
+async function itemsOf(sceneName) {
+  const r = await obsReq('GetSceneItemList', { sceneName }); const out = [];
+  for (const it of (r.sceneItems || []).slice().reverse()) {
+    out.push({ id: it.sceneItemId, name: it.sourceName, kind: it.inputKind || (it.isGroup ? 'group' : 'scene'), on: it.sceneItemEnabled, locked: it.sceneItemLocked, index: it.sceneItemIndex, group: it.isGroup, scene: sceneName });
+    if (it.isGroup) { const g = await settled(obsReq('GetGroupSceneItemList', { sceneName: it.sourceName })); for (const c of ((g && g.sceneItems) || []).slice().reverse()) out.push({ id: c.sceneItemId, name: c.sourceName, kind: c.inputKind || 'scene', on: c.sceneItemEnabled, locked: c.sceneItemLocked, index: c.sceneItemIndex, scene: it.sourceName, child: true }); }
+  }
+  return out;
+}
+async function mediaOf(names) { const out = {}; await Promise.all(names.map(async (n) => { const s = await settled(obsReq('GetMediaInputStatus', { inputName: n })); if (s) out[n] = s; })); return out; }
+async function special(type, d) {
+  if (type === '_preview') { prevAt = d.on ? Date.now() : 0; prevW = Math.max(320, Math.min(1280, +d.width || 640)); if (d.on) previewLoop(); return {}; }
+  if (type === '_items') return { items: await itemsOf(d.sceneName) };
+  if (type === '_layout') { // alle Quellen einer Szene mit Position/Größe – für den Layout-Editor
+    const [r, vs] = await Promise.all([obsReq('GetSceneItemList', { sceneName: d.sceneName }), settled(obsReq('GetVideoSettings', {}))]);
+    const items = await Promise.all((r.sceneItems || []).map(async (it) => { const t = await settled(obsReq('GetSceneItemTransform', { sceneName: d.sceneName, sceneItemId: it.sceneItemId })); return { id: it.sceneItemId, name: it.sourceName, kind: it.inputKind || (it.isGroup ? 'group' : 'scene'), on: it.sceneItemEnabled, locked: it.sceneItemLocked, index: it.sceneItemIndex, t: t?.sceneItemTransform || null }; }));
+    return { scene: d.sceneName, canvas: vs ? { w: vs.baseWidth, h: vs.baseHeight } : { w: 1920, h: 1080 }, items: items.sort((a, b) => a.index - b.index) };
+  }
+  if (type === '_media') return { media: await mediaOf(Object.keys(kinds).filter((n) => isMedia(kinds[n]))) };
+  // _snapshot: alles auf einmal – lokal bei G_Fragger, deshalb sehr schnell
+  const [sl, st, tl, il, hk, rb, vc, ss, rs, stats] = await Promise.all([obsReq('GetSceneList', {}), obsReq('GetStudioModeEnabled', {}), settled(obsReq('GetSceneTransitionList', {})), refreshKinds(),
+    settled(obsReq('GetHotkeyList', {})), settled(obsReq('GetReplayBufferStatus', {})), settled(obsReq('GetVirtualCamStatus', {})), settled(obsReq('GetStreamStatus', {})), settled(obsReq('GetRecordStatus', {})), settled(obsReq('GetStats', {}))]);
+  prog = sl.currentProgramSceneName; pvw = sl.currentPreviewSceneName || ''; studio = !!st.studioModeEnabled;
+  const inputs = [], texts = [], browsers = [], medias = [], filters = [];
+  await Promise.all(il.map(async (i, idx) => {
+    const [mu, vo, mon, fl] = await Promise.all([settled(obsReq('GetInputMute', { inputName: i.inputName })), settled(obsReq('GetInputVolume', { inputName: i.inputName })), settled(obsReq('GetInputAudioMonitorType', { inputName: i.inputName })), settled(obsReq('GetSourceFilterList', { sourceName: i.inputName }))]);
+    if (mu && vo) inputs.push({ idx, name: i.inputName, kind: i.inputKind, muted: mu.inputMuted, db: vo.inputVolumeDb, mon: mon?.monitorType || 'OBS_MONITORING_TYPE_NONE' });
+    if (fl?.filters?.length) filters.push({ idx, source: i.inputName, filters: fl.filters.map((f) => ({ name: f.filterName, kind: f.filterKind, on: f.filterEnabled })) });
+    if (isText(i.inputKind)) { const t = await settled(obsReq('GetInputSettings', { inputName: i.inputName })); texts.push({ idx, name: i.inputName, text: t?.inputSettings?.text || '' }); }
+    if (isBrowser(i.inputKind)) browsers.push({ idx, name: i.inputName });
+    if (isMedia(i.inputKind)) medias.push(i.inputName);
+  }));
+  const scenes = (sl.scenes || []).map((x) => x.sceneName).reverse();
+  await Promise.all(scenes.map(async (sc, idx) => { const fl = await settled(obsReq('GetSourceFilterList', { sourceName: sc })); if (fl?.filters?.length) filters.push({ idx: 1000 + idx, source: sc, scene: true, filters: fl.filters.map((f) => ({ name: f.filterName, kind: f.filterKind, on: f.filterEnabled })) }); }));
+  const by = (a, b) => a.idx - b.idx;
+  const [itemsP, itemsV, media] = await Promise.all([itemsOf(prog), studio && pvw ? itemsOf(pvw) : null, mediaOf(medias)]);
+  const hot = [...new Set((hk?.hotkeys || []).filter((h) => !/^libobs\./.test(h)))];
+  const [vs, ik] = await Promise.all([settled(obsReq('GetVideoSettings', {})), settled(obsReq('GetInputKindList', { unversioned: false }))]);
+  return { scenes, program: prog, preview: pvw, studio, transitions: (tl?.transitions || []).map((t) => t.transitionName), transition: tl?.currentSceneTransitionName || '', trDur: tl?.currentSceneTransitionDuration ?? null,
+    inputs: inputs.sort(by), texts: texts.sort(by), browsers: browsers.sort(by), medias: medias.map((n) => ({ name: n, ...(media[n] || {}) })), filters: filters.sort(by), items: itemsP, itemsPreview: itemsV,
+    hotkeys: hot, canvas: vs ? { w: vs.baseWidth, h: vs.baseHeight } : { w: 1920, h: 1080 }, kinds: ik?.inputKinds || [], allInputs: il.map((i) => ({ name: i.inputName, kind: i.inputKind })), cap: capOn(), replay: rb ? !!rb.outputActive : null, vcam: vc ? !!vc.outputActive : null, stream: ss || {}, rec: rs || {}, stats: stats || {} };
+}
+// Vorschau-Bilder und Werte direkt schicken (ohne Nachfragen) = viel schneller
+async function previewLoop() {
+  if (prevBusy) return; prevBusy = true;
+  let flip = false;
+  while (obsOk && relOk && ctls.length && Date.now() - prevAt < 12000) {
+    const t0 = Date.now();
+    const sc = studio && pvw && flip ? pvw : prog; flip = !flip;
+    if (sc) { const d = await settled(obsReq('GetSourceScreenshot', { sourceName: sc, imageFormat: 'jpg', imageWidth: prevW, imageCompressionQuality: 55 })); if (d?.imageData && relOk) rel.send(JSON.stringify({ t: 'frame', scene: sc, which: sc === prog ? 'pgm' : 'pvw', img: d.imageData })); }
+    await new Promise((r) => setTimeout(r, Math.max(60, 220 - (Date.now() - t0))));
+  }
+  prevBusy = false;
+}
+statT = setInterval(async () => {
+  if (!obsOk || !relOk || !ctls.length || !allowEl.checked) return;
+  const [st, ss, rs] = await Promise.all([settled(obsReq('GetStats', {})), settled(obsReq('GetStreamStatus', {})), settled(obsReq('GetRecordStatus', {}))]);
+  if (relOk) rel.send(JSON.stringify({ t: 'stats', stats: st || {}, stream: ss || {}, rec: rs || {}, at: Date.now() }));
+}, 1000);
+
+// ---- Verbindung zu OBS (obs-websocket 5)
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const sha = async (s) => b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+function obsReq(type, data) {
+  return new Promise((res, rej) => { const id = 'r' + (++rid); const t = setTimeout(() => { pend.delete(id); rej(new Error('OBS antwortet nicht.')); }, 10000);
+    pend.set(id, { res, rej, t }); obs.send(JSON.stringify({ op: 6, d: { requestType: type, requestId: id, requestData: data } })); });
+}
+function connectObs() {
+  const port = +LS.get('gf-obs-port') || 4455, pw = sessionStorage.getItem('gf-obs-pw') || LS.get('gf-obs-pw') || '';
+  wantObs = true; ui();
+  try { obs?.close(); } catch {}
+  try { obs = new WebSocket(`ws://127.0.0.1:${port}`); } catch (e) { log('System', 'OBS-Verbindung nicht möglich: ' + e.message); return; }
+  obs.onmessage = async (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.op === 0) { const d = { rpcVersion: 1, eventSubscriptions: 2047 | 65536 };
+      if (m.d.authentication) { if (!pw) { log('System', 'OBS verlangt ein Passwort – bitte unter „OBS-Verbindung“ eintragen.'); $('cfgbox').open = true; obs.close(); wantObs = false; ui(); return; }
+        d.authentication = await sha((await sha(pw + m.d.authentication.salt)) + m.d.authentication.challenge); }
+      obsVer = m.d.obsWebSocketVersion || ''; obs.send(JSON.stringify({ op: 1, d })); }
+    else if (m.op === 2) { obsOk = true; obsTry = 0; try { obsVer = (await obsReq('GetVersion', {})).obsVersion || obsVer; prog = (await obsReq('GetCurrentProgramScene', {})).currentProgramSceneName || ''; } catch {} log('System', 'Mit OBS verbunden'); ui(); sendState(); }
+    else if (m.op === 7) { const p = pend.get(m.d.requestId); if (!p) return; clearTimeout(p.t); pend.delete(m.d.requestId); m.d.requestStatus.result ? p.res(m.d.responseData || {}) : p.rej(new Error(m.d.requestStatus.comment || 'OBS-Fehler ' + m.d.requestStatus.code)); }
+    else if (m.op === 5) {
+      if (m.d.eventType === 'CurrentProgramSceneChanged') prog = m.d.eventData.sceneName;
+      if (!relOk || !ctls.length || !allowEl.checked) return;
+      if (m.d.eventType === 'InputVolumeMeters') { // auf 4x pro Sekunde drosseln
+        const l = {}; for (const i of m.d.eventData.inputs || []) { const pk = Math.max(0, ...(i.inputLevelsMul || []).map((c) => c[1] || 0)); l[i.inputName] = pk > 0 ? Math.max(-60, Math.round(20 * Math.log10(pk))) : -60; }
+        meterBuf = l; const n = Date.now(); if (n - meterT > 250) { meterT = n; rel.send(JSON.stringify({ t: 'meters', l: meterBuf })); } return; }
+      const et = m.d.eventType, ed = m.d.eventData || {};
+      if (et === 'CurrentProgramSceneChanged') prog = ed.sceneName; else if (et === 'CurrentPreviewSceneChanged') pvw = ed.sceneName; else if (et === 'StudioModeStateChanged') { studio = ed.studioModeEnabled; if (studio) settled(obsReq('GetCurrentPreviewScene', {})).then((r) => { pvw = r?.currentPreviewSceneName || prog; }); }
+      else if (/^Input(Created|Removed|NameChanged)$/.test(et)) kinds = {};
+      rel.send(JSON.stringify({ t: 'ev', type: et, data: ed }));
+    }
+  };
+  obs.onclose = (ev) => { const was = obsOk; obsOk = false; for (const p of pend.values()) { clearTimeout(p.t); p.rej(new Error('OBS getrennt')); } pend.clear(); ui(); sendState();
+    if (ev.code === 4009) { log('System', 'Falsches OBS-Passwort.'); $('cfgbox').open = true; wantObs = false; ui(); return; }
+    if (was) log('System', 'OBS getrennt – versuche neu …');
+    if (wantObs) setTimeout(connectObs, Math.min(10000, 1000 * 2 ** obsTry++)); };
+}
+$('of').onsubmit = (e) => { e.preventDefault(); const port = +$('oport').value || 4455, pw = $('opw').value;
+  LS.set('gf-obs-port', String(port));
+  if (pw) { sessionStorage.setItem('gf-obs-pw', pw); LS.set('gf-obs-pw', $('oremember').checked ? pw : null); }
+  if (!$('oremember').checked) LS.set('gf-obs-pw', null);
+  $('opw').value = ''; obsTry = 0; connectObs(); };
+
+// Selbst-Update: prüft alle 2 Minuten, ob es eine neue Version der Brücke gibt, und lädt sich dann neu
+let myHash = '';
+async function pageHash() { try { const t = await (await fetch(location.pathname, { cache: 'no-store' })).text(); return await sha(t); } catch { return ''; } }
+pageHash().then((h) => { myHash = h; });
+setInterval(async () => { const h = await pageHash(); if (h && myHash && h !== myHash && !pend.size) { log('System', 'Neue Version – lade neu …'); setTimeout(() => location.reload(), 500); } }, 120000);
+async function start() {
+  if (KEY) { $('login').hidden = true; $('main').hidden = HIDDEN; if (!HIDDEN) { $('cfgbox').hidden = true; $('logout').hidden = true; allowEl.closest('.row').hidden = true; $('caprow').hidden = true; $('t-allow').textContent = 'Fester Link: läuft automatisch, solange OBS offen ist. Sperren kann man ihn im Panel.'; } ui(); connectRelay(); connectObs(); return; }
+  try { const d = await api('/me'); if (!['owner', 'admin'].includes(d.me.role)) { $('login').hidden = false; $('lerr').textContent = 'Nur Owner und Admins können das OBS-Dock nutzen.'; return; } }
+  catch (e) { $('login').hidden = false; $('main').hidden = true; return; }
+  $('login').hidden = true; $('main').hidden = false;
+  $('oport').value = LS.get('gf-obs-port') || 4455;
+  if (!LS.get('gf-obs-pw') && !sessionStorage.getItem('gf-obs-pw')) $('cfgbox').open = true;
+  ui(); connectRelay(); connectObs();
+}
+start();
+})();
+</script>
+</body>
+</html>
